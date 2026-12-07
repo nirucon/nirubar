@@ -1063,6 +1063,10 @@ impl Module for RootName {
             name
         }
     }
+    fn refresh(&self) -> Refresh {
+        // Set from the root window's name (an X event), like the layout.
+        Refresh::OnChange
+    }
 }
 
 /// A compact entry point to the launcher's combined Quick Settings view.
