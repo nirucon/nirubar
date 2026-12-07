@@ -3210,6 +3210,7 @@ const DECOR_NONE: popup::Decor = popup::Decor {
 };
 
 fn main() {
+    nirukit::app::init("nirubar");
     let args: Vec<String> = std::env::args().skip(1).collect();
     let arg = args.first().map(String::as_str).unwrap_or_default();
     if arg == "--version" {

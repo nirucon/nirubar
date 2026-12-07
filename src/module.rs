@@ -955,7 +955,7 @@ impl Module for Nirusec {
                     .unwrap_or(0);
                 (now - checked).max(0)
             });
-        if age.map_or(true, |age| age > 300) && self.next_spawn <= Instant::now() {
+        if age.is_none_or(|age| age > 300) && self.next_spawn <= Instant::now() {
             self.next_spawn = Instant::now() + Duration::from_secs(300);
             if let Ok(mut child) = std::process::Command::new("nirusec")
                 .args(["--check", "--if-stale", "300", "--quiet"])
@@ -1680,7 +1680,7 @@ impl DeviceList {
         let Ok(mut st) = lock.lock() else {
             return Vec::new();
         };
-        let stale = st.0.map_or(true, |t| t.elapsed() > Duration::from_secs(5));
+        let stale = st.0.is_none_or(|t| t.elapsed() > Duration::from_secs(5));
         if stale && !st.2 {
             st.2 = true;
             let shared = self.state.clone();
@@ -2577,7 +2577,7 @@ impl Pulse {
                 while !worker_stop.load(std::sync::atomic::Ordering::Relaxed) {
                     let now = crate::pulse::CpuCounters::read().unwrap_or_default();
                     // Filesystems fill slowly: a look once a minute.
-                    if disk_at.map_or(true, |t| t.elapsed() >= Duration::from_secs(60)) {
+                    if disk_at.is_none_or(|t| t.elapsed() >= Duration::from_secs(60)) {
                         disk = crate::pulse::disk_percent().unwrap_or(0);
                         disk_at = Some(Instant::now());
                     }

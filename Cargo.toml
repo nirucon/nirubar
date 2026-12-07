@@ -1,8 +1,8 @@
 [package]
 name = "nirubar"
-version = "0.35.0"
+version = "0.36.0"
 edition = "2021"
-rust-version = "1.77"
+rust-version = "1.85"
 license = "MIT"
 description = "Minimal NIRU X11 status bar for NIRUWM"
 
@@ -15,7 +15,7 @@ toml_edit = "0.22"
 indexmap = "=2.7.1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 serde_json = "1"
-ab_glyph = "0.2"
+nirukit = { git = "https://github.com/nirucon/nirukit", tag = "v0.4.0" }
 libc = "0.2"
 png = "0.17"
 system-tray = "0.8.9"

@@ -503,7 +503,7 @@ fn pick_icon(pixmaps: Option<&[IconPixmap]>) -> Option<Icon> {
         let dimension = pixmap.width.max(pixmap.height);
         let area = i64::from(pixmap.width) * i64::from(pixmap.height);
         if dimension <= MAX_ICON {
-            let better = best.map_or(true, |current| {
+            let better = best.is_none_or(|current| {
                 let current_dimension = current.width.max(current.height);
                 dimension > current_dimension
                     || (dimension == current_dimension
@@ -513,7 +513,7 @@ fn pick_icon(pixmaps: Option<&[IconPixmap]>) -> Option<Icon> {
                 best = Some(pixmap);
             }
         } else {
-            let smaller = oversized.map_or(true, |current| {
+            let smaller = oversized.is_none_or(|current| {
                 dimension < current.width.max(current.height)
                     || (dimension == current.width.max(current.height)
                         && area < i64::from(current.width) * i64::from(current.height))

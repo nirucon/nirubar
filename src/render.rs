@@ -7,33 +7,32 @@
 //!
 //! Bilinear-quality antialiasing is done by blending each glyph's coverage
 //! against the pixel already on the backing pixmap (X11 has no alpha blending
-//! in `CopyArea`, so glyphs are uploaded pre-blended). A cached mask lets a
-//! repeated string skip rasterisation; a changing clock only blends its few
-//! changed glyphs.
+//! in `CopyArea`, so glyphs are uploaded pre-blended). The font, its glyph
+//! masks and the `fc-match` answers come from NIRUKIT's text layer: the font
+//! file is mapped rather than read, a repeated string skips rasterisation,
+//! and a changing clock only blends its few changed glyphs.
 use crate::config::{Config, Result};
-use ab_glyph::{point, Font, FontArc, PxScale, ScaleFont};
+use nirukit::text::{Size, Text};
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 use x11rb::{connection::Connection, protocol::xproto::*, rust_connection::RustConnection};
 
-/// Coverage mask for one glyph, positioned relative to the pen origin.
-#[derive(Clone)]
-struct Mask {
-    width: u16,
-    height: u16,
-    /// Offset from the pen position (baseline at the glyph's own baseline).
-    x: i16,
-    y: i16,
-    /// One coverage byte per pixel, row-major.
-    coverage: Vec<u8>,
+/// The text font of the bar, shared with its panels: (`font_path`, text).
+type Shared = (Option<String>, Rc<RefCell<Text>>);
+
+thread_local! {
+    /// The bar's current text, so that a panel painted with the same font
+    /// reuses its glyph masks instead of loading the font again.
+    static CURRENT: RefCell<Option<Shared>> = const { RefCell::new(None) };
 }
 
 pub struct Renderer {
-    font: FontArc,
-    /// Icons-only font used when the text font lacks a glyph (Nerd Fonts
-    /// symbols package). Kept separate so the text remains the user's mono font.
-    fallback: Option<FontArc>,
-    size: f32,
+    /// The user's mono font, with an icons-only fallback (Nerd Fonts
+    /// symbols package) for the glyphs it lacks. Kept separate so the text
+    /// remains the user's mono font.
+    text: Rc<RefCell<Text>>,
+    size: Size,
     /// Advance of one character cell. The bar is monospaced on purpose.
     pub advance: i16,
     /// Full text height in pixels.
@@ -44,7 +43,6 @@ pub struct Renderer {
     back: Pixmap,
     back_width: u16,
     pub height: u16,
-    masks: HashMap<char, Mask>,
     /// Cells each icon glyph takes (see `cells`), measured once per glyph.
     icon_cells: RefCell<HashMap<char, i16>>,
     /// True when `back` is a window rather than a pixmap.
@@ -58,11 +56,7 @@ impl Renderer {
     /// is about to use and falls back to ASCII when the font lacks them.
     /// `ab_glyph` reports glyph id 0 for characters the font does not cover.
     pub fn has_glyph(&self, ch: char) -> bool {
-        self.font.glyph_id(ch).0 != 0
-            || self
-                .fallback
-                .as_ref()
-                .is_some_and(|f| f.glyph_id(ch).0 != 0)
+        self.text.borrow_mut().has(ch)
     }
 
     /// A renderer that draws straight onto `target` with no backing pixmap.
@@ -98,8 +92,24 @@ impl Renderer {
         width: u16,
         target: Option<Window>,
     ) -> Result<Self> {
-        let font = load_font(cfg)?;
-        let fallback = load_fallback();
+        let text = match target {
+            // A panel: the bar's font when it is the same one.
+            Some(_) => CURRENT
+                .with(|c| {
+                    c.borrow()
+                        .as_ref()
+                        .filter(|(path, _)| *path == cfg.font_path)
+                        .map(|(_, text)| text.clone())
+                })
+                .map_or_else(|| load_font(cfg).map(|t| Rc::new(RefCell::new(t))), Ok)?,
+            // The bar, at its start and at every reload: the font is looked
+            // up again, so a font installed since is found.
+            None => {
+                let text = Rc::new(RefCell::new(load_font(cfg)?));
+                CURRENT.with(|c| *c.borrow_mut() = Some((cfg.font_path.clone(), text.clone())));
+                text
+            }
+        };
         let depth = c.get_geometry(root)?.reply()?.depth;
         if ![24, 32].contains(&depth)
             || !c
@@ -110,10 +120,13 @@ impl Renderer {
         {
             return Err("NIRUBAR currently requires a 24/32-bit TrueColor X screen".into());
         }
-        let scaled = font.as_scaled(PxScale::from(cfg.font_size));
-        let advance = scaled.h_advance(font.glyph_id('M')).ceil() as i16;
-        let line_height = scaled.height().ceil() as i16;
-        let ascent = scaled.ascent();
+        let (size, advance) = {
+            let mut t = text.borrow_mut();
+            let size = t.size(cfg.font_size);
+            (size, t.advance('M', size).ceil() as i16)
+        };
+        let line_height = size.height as i16;
+        let ascent = size.ascent as f32;
         let back = match target {
             Some(window) => window,
             None => {
@@ -123,9 +136,8 @@ impl Renderer {
             }
         };
         Ok(Self {
-            font,
-            fallback,
-            size: cfg.font_size,
+            text,
+            size,
             advance,
             line_height,
             ascent,
@@ -134,7 +146,6 @@ impl Renderer {
             back,
             back_width: width.max(1),
             height: cfg.bar_height,
-            masks: HashMap::new(),
             icon_cells: RefCell::new(HashMap::new()),
             direct: target.is_some(),
         })
@@ -178,17 +189,6 @@ impl Renderer {
             })
     }
 
-    /// The font that draws `ch`, and its glyph there.
-    fn font_for(&self, ch: char) -> (&FontArc, ab_glyph::GlyphId) {
-        if self.font.glyph_id(ch).0 != 0 {
-            return (&self.font, self.font.glyph_id(ch));
-        }
-        match &self.fallback {
-            Some(f) if f.glyph_id(ch).0 != 0 => (f, f.glyph_id(ch)),
-            _ => (&self.font, self.font.glyph_id(ch)),
-        }
-    }
-
     /// Cells a character takes on the bar.
     ///
     /// Text is one cell. Nerd Font icons (Private Use Areas) vary: many Font
@@ -207,11 +207,7 @@ impl Renderer {
         if let Some(n) = self.icon_cells.borrow().get(&ch) {
             return *n;
         }
-        let (font, id) = self.font_for(ch);
-        let ink = font
-            .outline_glyph(id.with_scale(self.size))
-            .map(|o| o.px_bounds().width())
-            .unwrap_or(0.0);
+        let ink = self.text.borrow_mut().ink_width(ch, self.size);
         let n = wide_cells(ink, self.advance);
         self.icon_cells.borrow_mut().insert(ch, n);
         n
@@ -265,17 +261,7 @@ impl Renderer {
     ) -> Result<i16> {
         let baseline = self.centred_baseline();
         let span = self.cells(ch).saturating_mul(self.advance);
-        let mask = self.mask(ch).clone();
-        let offset = (i32::from(span) - i32::from(mask.width)) / 2 - i32::from(mask.x);
-        self.blend(
-            c,
-            gc,
-            &mask,
-            x.saturating_add(offset as i16),
-            baseline,
-            colour,
-            background,
-        )?;
+        self.glyph(c, gc, ch, x, Some(span), baseline, colour, background)?;
         Ok(x.saturating_add(span))
     }
 
@@ -303,8 +289,7 @@ impl Renderer {
             if pen.saturating_add(self.advance) > clip {
                 break;
             }
-            let mask = self.mask(ch).clone();
-            self.blend(c, gc, &mask, pen, baseline, colour, background)?;
+            self.glyph(c, gc, ch, pen, None, baseline, colour, background)?;
             pen = pen.saturating_add(self.advance);
         }
         Ok(())
@@ -342,18 +327,9 @@ impl Renderer {
             if pen.saturating_add(span) > clip_to {
                 break;
             }
-            // Clone the mask so the renderer can be borrowed immutably while
-            // blending. Glyph masks are tiny (a few hundred bytes) and this
-            // only runs for characters actually drawn.
-            let mask = self.mask(ch).clone();
             // A wide icon is centred in its two cells.
-            let at = if cells > 1 {
-                let offset = (i32::from(span) - i32::from(mask.width)) / 2 - i32::from(mask.x);
-                pen.saturating_add(offset as i16)
-            } else {
-                pen
-            };
-            self.blend(c, gc, &mask, at, baseline, colour, background)?;
+            let centre = (cells > 1).then_some(span);
+            self.glyph(c, gc, ch, pen, centre, baseline, colour, background)?;
             pen = pen.saturating_add(span);
         }
         Ok(pen)
@@ -479,48 +455,37 @@ impl Renderer {
         Ok(())
     }
 
-    fn mask(&mut self, ch: char) -> &Mask {
-        if !self.masks.contains_key(&ch) {
-            let mut out = Mask {
-                width: 0,
-                height: 0,
-                x: 0,
-                y: 0,
-                coverage: Vec::new(),
-            };
-            let (font, id) = self.font_for(ch);
-            // Rasterise on the baseline at (0, 0). `outline.draw` yields
-            // coverage samples indexed from the glyph's own top-left corner,
-            // while `px_bounds` says where that corner sits relative to the
-            // pen. Mixing the two double-applies the offset and clips every
-            // glyph; they are kept strictly separate here.
-            let glyph = id.with_scale_and_position(self.size, point(0.0, 0.0));
-            if let Some(outline) = font.outline_glyph(glyph) {
-                let bounds = outline.px_bounds();
-                let w = bounds.width().ceil() as u16;
-                let h = bounds.height().ceil() as u16;
-                if w > 0 && h > 0 {
-                    let mut coverage = vec![0u8; usize::from(w) * usize::from(h)];
-                    outline.draw(|gx, gy, a| {
-                        let px = gx as usize;
-                        let py = gy as usize;
-                        if px < usize::from(w) && py < usize::from(h) {
-                            coverage[py * usize::from(w) + px] =
-                                (a.clamp(0.0, 1.0) * 255.0).round() as u8;
-                        }
-                    });
-                    out = Mask {
-                        width: w,
-                        height: h,
-                        x: bounds.min.x.floor() as i16,
-                        y: bounds.min.y.floor() as i16,
-                        coverage,
-                    };
-                }
-            }
-            self.masks.insert(ch, out);
-        }
-        &self.masks[&ch]
+    /// Blend `ch` with its pen at `pen`, or with its ink centred in `centre`
+    /// pixels from `pen`. The mask comes from the text's cache: each glyph is
+    /// rasterised once.
+    #[allow(clippy::too_many_arguments)]
+    fn glyph(
+        &self,
+        c: &RustConnection,
+        gc: Gcontext,
+        ch: char,
+        pen: i16,
+        centre: Option<i16>,
+        baseline: i16,
+        fg: u32,
+        bg: u32,
+    ) -> Result<()> {
+        let mut text = self.text.borrow_mut();
+        let Some(g) = text.glyph(ch, self.size) else {
+            return Ok(());
+        };
+        let at = match centre {
+            Some(span) => pen.saturating_add(((i32::from(span) - g.w) / 2 - g.x) as i16),
+            None => pen,
+        };
+        let mask = Mask {
+            width: g.w as u16,
+            height: g.h as u16,
+            x: g.x as i16,
+            y: g.y as i16,
+            coverage: g.coverage,
+        };
+        self.blend(c, gc, &mask, at, baseline, fg, bg)
     }
 
     /// Upload one glyph, blended against the background colour, to the
@@ -531,7 +496,7 @@ impl Renderer {
         &self,
         c: &RustConnection,
         gc: Gcontext,
-        mask: &Mask,
+        mask: &Mask<'_>,
         pen: i16,
         baseline: i16,
         fg: u32,
@@ -551,7 +516,7 @@ impl Renderer {
         let (fr, fg_, fb) = split(fg);
         let (br, bg_, bb) = split(bg);
         let mut pixels = Vec::with_capacity(mask.coverage.len());
-        for &a in &mask.coverage {
+        for &a in mask.coverage {
             if a == 0 {
                 pixels.push(bg);
                 continue;
@@ -594,6 +559,17 @@ impl Renderer {
     }
 }
 
+/// Coverage mask for one glyph, positioned relative to the pen origin.
+struct Mask<'a> {
+    width: u16,
+    height: u16,
+    /// Offset from the pen position (baseline at the glyph's own baseline).
+    x: i16,
+    y: i16,
+    /// One coverage byte per pixel, row-major.
+    coverage: &'a [u8],
+}
+
 /// Two cells for an icon whose ink is more than a tenth wider than a cell.
 fn wide_cells(ink: f32, advance: i16) -> i16 {
     let cell = f32::from(advance.max(1));
@@ -608,42 +584,33 @@ fn split(colour: u32) -> (u32, u32, u32) {
     ((colour >> 16) & 255, (colour >> 8) & 255, colour & 255)
 }
 
-/// An optional icons-only font. A missing symbols package just falls back to
-/// plain-text labels, so this never prevents the bar from starting.
-fn load_fallback() -> Option<FontArc> {
-    if let Ok(out) = std::process::Command::new("fc-match")
-        .args([
-            "-f",
-            "%{file}",
-            "Symbols Nerd Font Mono,Symbols Nerd Font,Font Awesome 6 Free,Font Awesome,FontAwesome",
-        ])
-        .output()
-    {
-        if out.status.success() {
-            let p = String::from_utf8_lossy(&out.stdout).trim().to_string();
-            if !p.is_empty() {
-                if let Ok(bytes) = std::fs::read(&p) {
-                    if let Ok(font) = FontArc::try_from_vec(bytes) {
-                        return Some(font);
-                    }
-                }
-            }
-        }
-    }
-    for p in [
-        "/usr/share/fonts/NerdFonts/ttf/symbols/SymbolsNerdFontMono-Regular.ttf",
-        "/usr/share/fonts/NerdFonts/ttf/symbols/SymbolsNerdFont-Regular.ttf",
-        "/usr/share/fonts/truetype/font-awesome/fontawesome-webfont.ttf",
-        "/usr/share/fonts/font-awesome/fontawesome-webfont.ttf",
-    ] {
-        if let Ok(bytes) = std::fs::read(p) {
-            if let Ok(font) = FontArc::try_from_vec(bytes) {
-                return Some(font);
-            }
-        }
-    }
-    None
-}
+/// The icons-only fallback font: a Nerd Fonts symbols package or Font
+/// Awesome. Loaded only when a character first needs it; a missing symbols
+/// package just falls back to plain-text labels, so it never prevents the
+/// bar from starting.
+const SYMBOLS: &str =
+    "Symbols Nerd Font Mono,Symbols Nerd Font,Font Awesome 6 Free,Font Awesome,FontAwesome";
+const SYMBOL_FILES: &[&str] = &[
+    "/usr/share/fonts/NerdFonts/ttf/symbols/SymbolsNerdFontMono-Regular.ttf",
+    "/usr/share/fonts/NerdFonts/ttf/symbols/SymbolsNerdFont-Regular.ttf",
+    "/usr/share/fonts/truetype/font-awesome/fontawesome-webfont.ttf",
+    "/usr/share/fonts/font-awesome/fontawesome-webfont.ttf",
+];
+
+/// fontconfig, when it is installed, knows the system best.
+const MONO: &str = "JetBrainsMono Nerd Font,DejaVu Sans Mono:style=Regular";
+/// The usual paths, across distributions. A machine with the bar and no
+/// fontconfig still gets a bar.
+const MONO_FILES: &[&str] = &[
+    "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+    "/usr/share/fonts/dejavu/DejaVuSansMono.ttf",
+    "/usr/share/fonts/liberation/LiberationMono-Regular.ttf",
+    "/usr/share/fonts/TTF/LiberationMono-Regular.ttf",
+    "/usr/share/fonts/liberation-mono/LiberationMono-Regular.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
+    "/usr/share/fonts/noto/NotoSansMono-Regular.ttf",
+];
 
 /// Find a monospaced font, and say which ones were tried when none is there.
 ///
@@ -651,63 +618,22 @@ fn load_fallback() -> Option<FontArc> {
 /// to anyone reading a log, and that is exactly what happened on a bare Arch
 /// installation without fontconfig installed: the bar exited during start-up
 /// and the session had no bar at all.
-fn load_font(cfg: &Config) -> crate::Result<FontArc> {
-    let mut tried: Vec<String> = Vec::new();
-    if let Some(p) = &cfg.font_path {
-        tried.push(p.clone());
-        match std::fs::read(p) {
-            Ok(bytes) => return font_from(bytes),
-            Err(e) => {
+fn load_font(cfg: &Config) -> crate::Result<Text> {
+    let text = match &cfg.font_path {
+        Some(p) => {
+            if let Err(e) = std::fs::File::open(p) {
                 return Err(format!("font_path {p}: {e}").into());
             }
+            Text::new(Some(p)).map_err(|_| "cannot read this file as a TrueType font")?
         }
-    }
-    // fontconfig, when it is installed, knows the system best.
-    if let Ok(out) = std::process::Command::new("fc-match")
-        .args([
-            "-f",
-            "%{file}",
-            "JetBrainsMono Nerd Font,DejaVu Sans Mono:style=Regular",
-        ])
-        .output()
-    {
-        if out.status.success() {
-            let p = String::from_utf8_lossy(&out.stdout).trim().to_string();
-            if !p.is_empty() {
-                tried.push(p.clone());
-                if let Ok(bytes) = std::fs::read(&p) {
-                    return font_from(bytes);
-                }
-            }
-        }
-    }
-    // The usual paths, across distributions. A machine with the bar and no
-    // fontconfig still gets a bar.
-    for p in [
-        "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
-        "/usr/share/fonts/dejavu/DejaVuSansMono.ttf",
-        "/usr/share/fonts/liberation/LiberationMono-Regular.ttf",
-        "/usr/share/fonts/TTF/LiberationMono-Regular.ttf",
-        "/usr/share/fonts/liberation-mono/LiberationMono-Regular.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
-        "/usr/share/fonts/noto/NotoSansMono-Regular.ttf",
-    ] {
-        tried.push(p.to_string());
-        if let Ok(bytes) = std::fs::read(p) {
-            return font_from(bytes);
-        }
-    }
-    Err(format!(
-        "no monospaced font found; tried {}. Install a font (for example ttf-dejavu, \
-         fonts-dejavu-core or dejavu-fonts-ttf) or set font_path in the config",
-        tried.join(", ")
-    )
-    .into())
-}
-
-fn font_from(bytes: Vec<u8>) -> crate::Result<FontArc> {
-    FontArc::try_from_vec(bytes).map_err(|_| "cannot read this file as a TrueType font".into())
+        None => Text::matching(MONO, MONO_FILES).map_err(|e| {
+            format!(
+                "no monospaced font found ({e}). Install a font (for example ttf-dejavu, \
+                 fonts-dejavu-core or dejavu-fonts-ttf) or set font_path in the config"
+            )
+        })?,
+    };
+    Ok(text.with_symbols(SYMBOLS, SYMBOL_FILES))
 }
 
 #[cfg(test)]

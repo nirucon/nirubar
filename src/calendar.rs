@@ -819,7 +819,7 @@ impl Calendar {
         let refresh = self.settings.refresh.as_secs();
         for (i, feed) in self.settings.feeds.iter().enumerate() {
             if let Some((fetched, events)) = read_cache(i, feed) {
-                if self.feeds[i].fetched.map_or(true, |f| fetched > f) {
+                if self.feeds[i].fetched.is_none_or(|f| fetched > f) {
                     self.feeds[i].fetched = Some(fetched);
                     self.feeds[i].events = events;
                     self.bar = None;
@@ -1254,7 +1254,7 @@ trait Stale {
 
 impl Stale for Option<u64> {
     fn is_none_or_old(&self, refresh: u64) -> bool {
-        self.map_or(true, |t| now_secs().saturating_sub(t) >= refresh)
+        self.is_none_or(|t| now_secs().saturating_sub(t) >= refresh)
     }
 }
 

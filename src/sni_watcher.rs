@@ -156,7 +156,7 @@ impl Registry {
     pub fn remove_items(&mut self, owner: &str, path: Option<&str>) -> Vec<String> {
         let mut removed = Vec::new();
         self.items.retain(|entry| {
-            let gone = entry.owner == owner && path.map_or(true, |path| entry.path == path);
+            let gone = entry.owner == owner && path.is_none_or(|path| entry.path == path);
             if gone {
                 removed.push(entry.address());
             }

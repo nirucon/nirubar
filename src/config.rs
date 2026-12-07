@@ -1234,6 +1234,35 @@ pub fn derived_urgent(background: u32) -> u32 {
     }
 }
 
+/// A built-in theme from NIRUKIT's palette table, with its display name
+/// ("niru-root-and-stone" is "Niru Root and Stone", as in its theme file).
+fn builtin(id: &str) -> Option<Theme> {
+    let [background, foreground, muted, border, focus] =
+        nirukit::theme::builtin_colors(id)?.map(|c| format!("{c:06x}"));
+    let name = id
+        .split('-')
+        .map(|word| match word {
+            "of" | "and" => word.to_string(),
+            _ => {
+                let mut chars = word.chars();
+                chars.next().map_or_else(String::new, |first| {
+                    first.to_uppercase().chain(chars).collect()
+                })
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    Some(Theme {
+        name,
+        background,
+        foreground,
+        muted,
+        border,
+        focus,
+        urgent: None,
+    })
+}
+
 impl Theme {
     /// The attention colour for theme `id`: the theme file's own `urgent`,
     /// then `[colors] urgent` or `warning` in appearance.toml (built-in
@@ -1269,35 +1298,14 @@ impl Theme {
         {
             return Err("Invalid theme name".into());
         }
-        // Built-in themes are compiled in; a file of the same name in
-        // ~/.config/niruwm/themes takes precedence so a user can tweak one.
+        // Built-in themes are NIRUKIT's palettes, the same as NIRUWM's; a
+        // file of the same name in ~/.config/niruwm/themes takes precedence
+        // so a user can tweak one.
         let user_file = directory().join("themes").join(format!("{name}.toml"));
-        let text = match (name, user_file.exists()) {
-            ("niru-noir", false) => include_str!("../themes/niru-noir.toml").to_string(),
-            ("niru-nord", false) => include_str!("../themes/niru-nord.toml").to_string(),
-            ("niru-satie", false) => include_str!("../themes/niru-satie.toml").to_string(),
-            ("niru-carl-larsson", false) => {
-                include_str!("../themes/niru-carl-larsson.toml").to_string()
-            }
-            ("niru-forest-vigil", false) => {
-                include_str!("../themes/niru-forest-vigil.toml").to_string()
-            }
-            ("niru-blood-of-urdr", false) => {
-                include_str!("../themes/niru-blood-of-urdr.toml").to_string()
-            }
-            ("niru-root-and-stone", false) => {
-                include_str!("../themes/niru-root-and-stone.toml").to_string()
-            }
-            ("niru-blue-horizon", false) => {
-                include_str!("../themes/niru-blue-horizon.toml").to_string()
-            }
-            ("niru-the-norns", false) => include_str!("../themes/niru-the-norns.toml").to_string(),
-            ("niru-winter-nights", false) => {
-                include_str!("../themes/niru-winter-nights.toml").to_string()
-            }
-            _ => fs::read_to_string(&user_file)?,
+        let mut theme: Self = match builtin(name) {
+            Some(theme) if !user_file.exists() => theme,
+            _ => toml::from_str(&fs::read_to_string(&user_file)?)?,
         };
-        let mut theme: Self = toml::from_str(&text)?;
         if !user_file.exists() {
             if let Some(appearance) = appearance_value() {
                 for (field, key) in [
@@ -1667,6 +1675,68 @@ action = "terminal"
         ] {
             Theme::load(name).unwrap_or_else(|e| panic!("{name}: {e}"));
         }
+    }
+
+    #[test]
+    fn built_in_themes_are_the_theme_files() {
+        // The files are installed for the user to copy and tweak; the bar
+        // takes the same palettes from NIRUKIT.
+        for (id, file) in [
+            ("niru-noir", include_str!("../themes/niru-noir.toml")),
+            ("niru-nord", include_str!("../themes/niru-nord.toml")),
+            ("niru-satie", include_str!("../themes/niru-satie.toml")),
+            (
+                "niru-carl-larsson",
+                include_str!("../themes/niru-carl-larsson.toml"),
+            ),
+            (
+                "niru-forest-vigil",
+                include_str!("../themes/niru-forest-vigil.toml"),
+            ),
+            (
+                "niru-blood-of-urdr",
+                include_str!("../themes/niru-blood-of-urdr.toml"),
+            ),
+            (
+                "niru-root-and-stone",
+                include_str!("../themes/niru-root-and-stone.toml"),
+            ),
+            (
+                "niru-blue-horizon",
+                include_str!("../themes/niru-blue-horizon.toml"),
+            ),
+            (
+                "niru-the-norns",
+                include_str!("../themes/niru-the-norns.toml"),
+            ),
+            (
+                "niru-winter-nights",
+                include_str!("../themes/niru-winter-nights.toml"),
+            ),
+        ] {
+            let want: Theme = toml::from_str(file).unwrap();
+            let got = builtin(id).unwrap_or_else(|| panic!("{id} is not built in"));
+            assert_eq!(
+                (
+                    &got.name,
+                    &got.background,
+                    &got.foreground,
+                    &got.muted,
+                    &got.border,
+                    &got.focus
+                ),
+                (
+                    &want.name,
+                    &want.background,
+                    &want.foreground,
+                    &want.muted,
+                    &want.border,
+                    &want.focus
+                ),
+                "{id}"
+            );
+        }
+        assert!(builtin("my-own").is_none());
     }
 
     #[test]

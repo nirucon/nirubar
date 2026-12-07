@@ -139,7 +139,7 @@ fn read_cache(path: &std::path::Path, max_age: Duration) -> (Option<usize>, bool
 /// every redraw.
 fn may_start(last: Option<std::time::Instant>, now: std::time::Instant, max_age: Duration) -> bool {
     let gap = max_age.max(Duration::from_secs(60));
-    last.map_or(true, |at| now.saturating_duration_since(at) >= gap)
+    last.is_none_or(|at| now.saturating_duration_since(at) >= gap)
 }
 
 /// Ask the package manager now and write the answer (`nirubar --check-updates`).
