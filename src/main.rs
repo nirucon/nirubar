@@ -49,6 +49,7 @@ mod tailscale;
 mod timer;
 mod tray;
 mod tz;
+mod uevent;
 mod updates;
 mod watch;
 mod weather;

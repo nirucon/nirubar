@@ -7,8 +7,9 @@
 //! - files: an inotify watch on the folders that hold the state files the
 //!   modules read (a missing folder is watched through its nearest existing
 //!   parent until it appears);
-//! - device events: the kernel's uevents (battery and charger, backlight,
-//!   radio switches), filtered by subsystem;
+//! - device events: uevents (battery and charger, backlight, radio
+//!   switches), filtered by subsystem in the kernel where udev runs (see
+//!   [`crate::uevent`]);
 //! - network changes: rtnetlink link, address and route notifications.
 //!
 //! Each source is optional: without it (an old kernel, a sandbox) the
@@ -63,16 +64,11 @@ fn owned(fd: libc::c_int) -> Option<OwnedFd> {
 }
 
 fn netlink(protocol: libc::c_int, groups: u32) -> Option<OwnedFd> {
-    let kind = if protocol == libc::NETLINK_KOBJECT_UEVENT {
-        libc::SOCK_DGRAM
-    } else {
-        libc::SOCK_RAW
-    };
     // SAFETY: plain syscall; the result is checked.
     let fd = owned(unsafe {
         libc::socket(
             libc::AF_NETLINK,
-            kind | libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC,
+            libc::SOCK_RAW | libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC,
             protocol,
         )
     })?;
@@ -134,7 +130,7 @@ impl Watcher {
         let uevent = if subsystems.is_empty() {
             None
         } else {
-            netlink(libc::NETLINK_KOBJECT_UEVENT, 1)
+            crate::uevent::UeventSocket::open(&subsystems).map(OwnedFd::from)
         };
         let route = if network {
             netlink(
@@ -208,6 +204,7 @@ impl Watcher {
         if let (true, Some(fd)) = (readable[1], &self.uevent) {
             let subsystems = &self.subsystems;
             drain(fd.as_raw_fd(), |datagram| {
+                let datagram = crate::uevent::properties(datagram);
                 if uevent_subsystem(datagram).is_some_and(|s| subsystems.contains(&s)) {
                     changed = true;
                 }

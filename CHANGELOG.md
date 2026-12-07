@@ -32,6 +32,14 @@ together. No look or feature changed (golden images are identical).
   play`, and the volume panel asked the real `niructl audio outputs`).
 - Idle wakeups measured in a private Xvfb with the default modules: about
   3.7 per second down to about 0.1.
+- **Device events are filtered in the kernel.** Where udev runs, the
+  device event socket reads udev's broadcast with a classic BPF filter
+  (libudev's own encoding) that passes only the subsystems needed
+  (power_supply, backlight, rfkill), so a noisy device (a thermal zone
+  reporting every second) no longer wakes the process. Without udev, or
+  when the filter is refused, the kernel's broadcast is read unfiltered as
+  before. `NIRU_UEVENT_KERNEL=1` forces that. The code is `src/uevent.rs`,
+  the same file in NIRUBAR, NIRUNOTIFY and NIRUWM.
 
 ## 0.37.0 (2026-12-07)
 
