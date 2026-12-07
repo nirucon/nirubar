@@ -2,6 +2,29 @@
 
 Earlier releases are described in their release notes and commit messages.
 
+## Unreleased (p4-bar)
+
+- One process for every monitor: `nirubar --all-monitors [--position
+  top|bottom]` opens one bar window per monitor with one set of data
+  sources, and opens, moves, resizes and closes windows in place when a
+  monitor is added, moved or removed (no restart). NIRUWM 0.40.0 and later
+  start the bar this way. Monitors come from NIRUWM's `_NIRUWM_MONITORS`
+  when it carries each screen's height, else from RandR 1.5 `GetMonitors`
+  (mirrored outputs get one bar, an `xrandr --setmonitor` split gets two),
+  else from the CRTCs. Each window keeps its own workspace cells, layout
+  and display modules, panels and position; the tray stays on the primary
+  monitor's window and moves with it.
+- The `--monitor X,Y,W,H,NAME` form is unchanged, so an older NIRUWM that
+  starts one bar per monitor works with this release.
+- One D-Bus stack per process: BlueZ, power profiles, UDisks, the MPRIS
+  position reader, the tray host and watcher and calendar reminders share
+  one Tokio runtime driven by one thread (`nirubar-rt`), instead of each
+  building its own runtime and thread.
+- Two monitors, default modules, idle in Xvfb over 60 s (two processes
+  before, one after): RSS 17.7 -> 8.6 MB, threads 17 -> 8, wakeups
+  7.3 -> 3.7 per second, CPU 0.05 -> 0.02 s. Same look: the golden images
+  on one and two monitors in three themes are identical.
+
 ## 0.36.0
 
 - Built on NIRUKIT's theme and text layers (roadmap phase 2, step 7). The

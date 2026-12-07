@@ -19,7 +19,8 @@ where a real control view exists, the panel hands over to NIRU Launcher.
 
 ## Features
 
-- One bar per monitor with monitor-local workspace cells and its own clock.
+- One bar per monitor with monitor-local workspace cells and its own clock,
+  all drawn by one process (`--all-monitors`) that follows monitor changes.
 - A workspace holding a window that asked for attention (NIRUWM 0.19
   urgency) is painted in the theme's attention colour.
 - Font-aware layout and semantic theme colours from the active NIRUX theme,
@@ -74,7 +75,9 @@ configuration is preserved. On a NIRUX system use `nirux update` instead.
 
 ## Usage
 
-NIRUWM starts one bar per monitor at login. Mouse conventions are the same in
+NIRUWM starts one bar process at login (`nirubar --all-monitors`), with a bar
+window on every monitor; an older NIRUWM starts one process per monitor with
+`--monitor X,Y,W,H,NAME`, which still works. Mouse conventions are the same in
 every module:
 
 - **Left click** opens the module's panel: what it shows, and under it the
@@ -272,8 +275,9 @@ rm ~/.local/bin/nirubar
 
 ## Performance
 
-NIRUWM starts one bar per monitor. Since 0.32.0 an idle bar runs no helper
-process on a timer:
+NIRUWM starts one bar process for every monitor (since 0.37.0): one set of
+data sources and one D-Bus runtime thread however many monitors there are.
+Since 0.32.0 an idle bar runs no helper process on a timer:
 
 - Volume, microphone and the privacy dot read one `pw-dump --monitor` stream
   (default sink and source from the `default` metadata, volume and mute from
