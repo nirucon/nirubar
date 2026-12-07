@@ -10,7 +10,14 @@ stop_bar() { [ -z "$BAR" ] || kill "$BAR" 2>/dev/null || :; [ -z "$BAR" ] || wai
 cleanup() { stop_bar; rm -rf "$T"; }
 trap cleanup EXIT INT TERM
 export HOME=$T/home XDG_CONFIG_HOME=$T/home/.config XDG_RUNTIME_DIR=$T/run
-export PATH=$T/bin:$PATH
+# Hermetic: a NIRUX install on the test machine (a developer's
+# ~/.local/bin/nirux) would otherwise play the timer's sound through
+# `nirux sounds play` instead of the fallback checked below, on the real
+# audio output. Leave out every PATH folder that has a `nirux`.
+HOST_PATH=$(printf '%s\n' "$PATH" | tr ':' '\n' | while IFS= read -r dir; do
+  [ -n "$dir" ] && [ ! -e "$dir/nirux" ] && printf '%s:' "$dir"
+done)
+export PATH=$T/bin:${HOST_PATH%:}
 mkdir -p "$XDG_CONFIG_HOME/niruwm" "$XDG_CONFIG_HOME/nirubar" "$T/bin" "$XDG_RUNTIME_DIR"
 chmod 700 "$XDG_RUNTIME_DIR"
 for p in notify-send nirulauncher niructl pw-play paplay; do

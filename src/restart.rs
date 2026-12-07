@@ -229,6 +229,7 @@ impl Monitor {
                         shared.next = Instant::now() + CHECK_EVERY;
                         shared.running = false;
                     }
+                    crate::wake_update();
                 });
             if spawned.is_err() {
                 shared.running = false;
@@ -236,6 +237,23 @@ impl Monitor {
             }
         }
         shared.entries.clone()
+    }
+
+    /// When the next check is due, unless one is running (its answer wakes
+    /// the bar).
+    pub fn next_due(&self) -> Option<Instant> {
+        let shared = self.shared.lock().ok()?;
+        if shared.running {
+            return None;
+        }
+        let now = Instant::now();
+        // Past due but held back (nothing changed and the last quiet answer
+        // is recent): look again with the bar's minute.
+        Some(if shared.next > now {
+            shared.next
+        } else {
+            now + crate::module::until_next_minute()
+        })
     }
 
     /// Ask again `after` from now (a click restarted something).

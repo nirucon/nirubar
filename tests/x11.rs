@@ -26,8 +26,16 @@ fn popup_and_reload_cycles_release_server_pixmaps() {
     let actions = directory.join("actions");
     std::fs::write(&actions, "").unwrap();
     for (program, script) in [
-        ("wpctl", "#!/bin/sh\ncase \"$1\" in get-volume) printf 'Volume: 0.45\\n';; *) printf 'audio-action\\n' >> \"$FIXTURE_ACTIONS\";; esac\n"),
-        ("playerctl", "#!/bin/sh\ncase \"$*\" in status|*' status') printf 'Playing\\n';; *'metadata artist'*) printf 'Artist\\n';; *'metadata title'*) printf 'Track\\n';; *'metadata mpris:length'*) printf '100000000\\n';; *position*) printf '10\\n';; *play-pause*|*next*|*previous*|*play*|*pause*|*stop*) printf 'media-action\\n' >> \"$FIXTURE_ACTIONS\";; *) exit 0;; esac\n"),
+        // Reading is not acting: `status` and `inspect` (what `niructl audio`
+        // asks) answer nothing; every other verb counts as a change.
+        ("wpctl", "#!/bin/sh\ncase \"$1\" in get-volume) printf 'Volume: 0.45\\n';; status|inspect) exit 0;; *) printf 'audio-action\\n' >> \"$FIXTURE_ACTIONS\";; esac\n"),
+        // The volume panel lists outputs through `niructl audio outputs`. A
+        // NIRUX install on the test machine must not answer (it would ask
+        // the real audio server through the wpctl above).
+        ("niructl", "#!/bin/sh\nexit 0\n"),
+        // The follower exits at once (no --follow support): the bar falls back
+        // to one-shot reads. Its format must not count as a media action.
+        ("playerctl", "#!/bin/sh\ncase \"$*\" in *--follow*) exit 0;; status|*' status') printf 'Playing\\n';; *'metadata artist'*) printf 'Artist\\n';; *'metadata title'*) printf 'Track\\n';; *'metadata mpris:length'*) printf '100000000\\n';; *position*) printf '10\\n';; *play-pause*|*next*|*previous*|*play*|*pause*|*stop*) printf 'media-action\\n' >> \"$FIXTURE_ACTIONS\";; *) exit 0;; esac\n"),
     ] {
         let path = directory.join("bin").join(program);
         std::fs::write(&path, script).unwrap();

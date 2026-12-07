@@ -2,6 +2,37 @@
 
 Earlier releases are described in their release notes and commit messages.
 
+## Unreleased (p45-idle)
+
+Version 0.38.0. Works with NIRUWM 0.40.0 and later; nothing has to ship
+together. No look or feature changed (golden images are identical).
+
+- **The bar sleeps while nothing changes.** It no longer redraws every
+  second. Each module says when it can change next: the clock at the next
+  minute (every second when its format shows seconds), battery once a
+  minute plus on power supply uevents, network, Wi-Fi and Tailscale on
+  rtnetlink (and rfkill uevents), brightness on backlight uevents, and the
+  state-file modules (mode, dictation, privacy, recording, updates) through
+  inotify on their folders. Without a watch (an old kernel, a sandbox) a
+  module keeps its one-second refresh.
+- **Media position only while playing.** While paused or stopped the
+  `playerctl --follow` format leaves out `{{position}}`, so playerctl stops
+  its one-second timer; a seek is picked up from the MPRIS `Seeked` signal.
+  The follower process exit is watched through a pidfd instead of a
+  one-second look. A missing playerctl is looked for again after 2 s up to
+  60 s.
+- **Tailscale** follows the tailscaled IPN bus when it is reachable (no
+  traffic while idle) and polls once a minute as a backstop.
+- `NIRUBAR_FILE_CHECK_SECONDS` still sets a fixed calendar file check; by
+  default the calendar files are looked at when their folder changes.
+- Tests: `tests/drives-timer-headset-smoke.sh` and the X11 test
+  `popup_and_reload_cycles_release_server_pixmaps` no longer use a `nirux`
+  or `niructl` installed on the test machine (they failed on a developer
+  machine with NIRUX installed: the timer sound went through `nirux sounds
+  play`, and the volume panel asked the real `niructl audio outputs`).
+- Idle wakeups measured in a private Xvfb with the default modules: about
+  3.7 per second down to about 0.1.
+
 ## 0.37.0 (2026-12-07)
 
 - One process for every monitor: `nirubar --all-monitors [--position

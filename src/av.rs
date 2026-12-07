@@ -65,6 +65,11 @@ pub fn player_command(player: Option<&str>, action: &str) -> (String, Vec<String
     ("playerctl".into(), args)
 }
 
+/// Whether `playerctl` is on PATH.
+pub(crate) fn playerctl_installed() -> bool {
+    which("playerctl")
+}
+
 fn which(program: &str) -> bool {
     std::env::var("PATH")
         .map(|p| {

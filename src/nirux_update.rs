@@ -40,6 +40,16 @@ fn cache_dir() -> PathBuf {
         .join("nirubar")
 }
 
+/// The folders whose files this module reads: its cache, and NIRUX's
+/// generations (the `current` link moves on an update).
+pub(crate) fn folders() -> Vec<PathBuf> {
+    let mut folders = vec![cache_dir()];
+    if let Some(home) = std::env::var_os("HOME") {
+        folders.push(PathBuf::from(home).join(".local/share/nirux"));
+    }
+    folders
+}
+
 fn cache_path() -> PathBuf {
     cache_dir().join("nirux-update")
 }
@@ -277,7 +287,11 @@ fn start_check(installed: String) {
     drop(running);
     if thread::Builder::new()
         .name("nirubar-nirux-update".into())
-        .spawn(move || refresh_check(installed))
+        .spawn(move || {
+            refresh_check(installed);
+            // The bar renders this module once a minute; show the answer now.
+            crate::wake_update();
+        })
         .is_err()
     {
         if let Ok(mut running) = check_running().lock() {

@@ -72,7 +72,7 @@ impl Default for Settings {
     }
 }
 
-fn config_base() -> PathBuf {
+pub(crate) fn config_base() -> PathBuf {
     std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
@@ -171,6 +171,12 @@ impl Watch {
             calendar: Calendar::new(settings()),
             stamps,
         }
+    }
+
+    /// Whether any calendar is set up (reminders then need a look every
+    /// 20 seconds).
+    pub fn configured(&self) -> bool {
+        self.calendar.is_some()
     }
 
     pub fn calendar(&mut self) -> Option<&mut Calendar> {

@@ -253,6 +253,8 @@ impl Weather {
             let fetched = now_secs();
             let result = fetch(latitude, longitude);
             let _ = tx.send((fetched, result));
+            // The module is rendered once a minute; show the answer now.
+            crate::wake_update();
         });
         self.rx = Some(rx);
     }

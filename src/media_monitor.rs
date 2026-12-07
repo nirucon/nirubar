@@ -6,7 +6,10 @@
 
 use std::{
     io::Read,
-    os::{fd::AsRawFd, unix::process::CommandExt},
+    os::{
+        fd::{AsRawFd, FromRawFd, OwnedFd, RawFd},
+        unix::process::CommandExt,
+    },
     process::{Child, Command, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -18,8 +21,16 @@ use std::{
 
 use crate::av::{self, Media};
 
+/// While a player plays: playerctl adds the position, and prints a record
+/// every second so the progress line moves.
 const FORMAT: &str =
     "{{status}}\u{1f}{{position}}\u{1f}{{artist}}\u{1f}{{title}}\u{1f}{{mpris:length}}\u{1f}{{playerName}}\u{1e}";
+/// Otherwise (paused, stopped, no player): a `{{position}}` in the format
+/// makes playerctl wake every second even with no player at all, so the
+/// position is left out ("0" keeps the record layout) and read over D-Bus
+/// once per record, and again when the player reports a seek.
+const FORMAT_STILL: &str =
+    "{{status}}\u{1f}0\u{1f}{{artist}}\u{1f}{{title}}\u{1f}{{mpris:length}}\u{1f}{{playerName}}\u{1e}";
 const MAX_RECORD: usize = 64 * 1024;
 
 struct FollowEvent {
@@ -183,7 +194,7 @@ fn update(state: &Mutex<State>, media: Option<Media>) {
     }
 }
 
-fn follower(selected: Option<&str>) -> std::io::Result<Child> {
+fn follower(selected: Option<&str>, playing: bool) -> std::io::Result<Child> {
     let mut cmd = Command::new("playerctl");
     if let Some(player) = selected.filter(|player| !player.is_empty()) {
         cmd.args(["-p", player]);
@@ -204,7 +215,8 @@ fn follower(selected: Option<&str>) -> std::io::Result<Child> {
             Ok(())
         });
     }
-    cmd.args(["--follow", "--format", FORMAT, "metadata"])
+    let format = if playing { FORMAT } else { FORMAT_STILL };
+    cmd.args(["--follow", "--format", format, "metadata"])
         .process_group(0)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -221,6 +233,74 @@ fn stop_child(child: &mut Child) {
     let _ = child.kill();
 }
 
+/// A descriptor that becomes readable when `pid` exits, so the follower's
+/// exit is noticed without a timeout. `None` before Linux 5.3.
+fn pidfd(pid: u32) -> Option<OwnedFd> {
+    // SAFETY: plain syscall; a non-negative result is a new descriptor.
+    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid as libc::pid_t, 0) };
+    (fd >= 0).then(|| unsafe { OwnedFd::from_raw_fd(fd as RawFd) })
+}
+
+/// A non-blocking pipe: (read end, write end).
+fn wake_pipe() -> Option<(OwnedFd, OwnedFd)> {
+    let mut fds = [0 as libc::c_int; 2];
+    // SAFETY: `fds` has room for both descriptors.
+    if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_NONBLOCK | libc::O_CLOEXEC) } != 0 {
+        return None;
+    }
+    // SAFETY: two fresh descriptors owned by nothing else.
+    Some(unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) })
+}
+
+fn poke(fd: &OwnedFd) {
+    let byte = 1u8;
+    // SAFETY: one byte from a local; a full pipe already means "wake".
+    unsafe { libc::write(fd.as_raw_fd(), (&byte as *const u8).cast(), 1) };
+}
+
+fn drain(fd: RawFd) {
+    let mut buf = [0u8; 64];
+    // SAFETY: reads into a local buffer until the pipe is empty.
+    while unsafe { libc::read(fd, buf.as_mut_ptr().cast(), buf.len()) } > 0 {}
+}
+
+/// Wake the worker when any MPRIS player reports a seek (`Seeked`), so a
+/// paused track's position follows without playerctl's one-second timer.
+/// The task ends with the monitor (the weak pipe end is gone).
+fn watch_seeks(wake: std::sync::Weak<OwnedFd>) {
+    crate::rt::spawn(async move {
+        use futures_lite::StreamExt;
+        let Ok(Ok(connection)) =
+            tokio::time::timeout(Duration::from_secs(2), zbus::Connection::session()).await
+        else {
+            return;
+        };
+        let Some(rule) = (|| {
+            Some(
+                zbus::MatchRule::builder()
+                    .msg_type(zbus::message::Type::Signal)
+                    .interface("org.mpris.MediaPlayer2.Player")
+                    .ok()?
+                    .member("Seeked")
+                    .ok()?
+                    .build(),
+            )
+        })() else {
+            return;
+        };
+        let Ok(mut seeks) = zbus::MessageStream::for_match_rule(rule, &connection, Some(16)).await
+        else {
+            return;
+        };
+        while seeks.next().await.is_some() {
+            match wake.upgrade() {
+                Some(fd) => poke(&fd),
+                None => return,
+            }
+        }
+    });
+}
+
 pub(crate) struct Monitor {
     state: Arc<Mutex<State>>,
     selected: Arc<Mutex<Option<String>>>,
@@ -228,6 +308,9 @@ pub(crate) struct Monitor {
     stop: Arc<AtomicBool>,
     signal: Arc<(Mutex<bool>, Condvar)>,
     worker: Option<JoinHandle<()>>,
+    /// The write end of the worker's wake pipe (seeks); held here so the
+    /// seek watcher stops with the monitor.
+    _seek_wake: Option<Arc<OwnedFd>>,
 }
 
 impl Monitor {
@@ -244,17 +327,33 @@ impl Monitor {
             stop.clone(),
             signal.clone(),
         );
+        let (wake_read, seek_wake) = match wake_pipe() {
+            Some((read, write)) => (Some(read), Some(Arc::new(write))),
+            None => (None, None),
+        };
+        if let Some(write) = &seek_wake {
+            watch_seeks(Arc::downgrade(write));
+        }
         let worker = thread::Builder::new()
             .name("nirubar-media".into())
             .spawn(move || {
                 let mut position_reader = PositionReader::new();
+                let wake_fd = wake_read.as_ref().map_or(-1, |fd| fd.as_raw_fd());
+                // Whether the running follower prints the position (only
+                // while something plays), and the last record, for seeks.
+                let mut playing = false;
+                let mut last: Option<FollowEvent> = None;
+                let mut missing = Duration::from_secs(2);
                 while !stop_worker.load(Ordering::Acquire) {
                     let player = selected_worker.lock().ok().and_then(|p| p.clone());
-                    match follower(player.as_deref()) {
+                    let mut respawn = false;
+                    match follower(player.as_deref(), playing) {
                         Ok(mut process) => {
+                            missing = Duration::from_secs(2);
                             let Some(mut stdout) = process.stdout.take() else {
                                 continue;
                             };
+                            let exited = pidfd(process.id());
                             let fd = stdout.as_raw_fd();
                             let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
                             if flags < 0
@@ -284,13 +383,49 @@ impl Monitor {
                                 if stop_worker.load(Ordering::Acquire) {
                                     break;
                                 }
-                                let mut poll = libc::pollfd {
-                                    fd,
-                                    events: libc::POLLIN,
-                                    revents: 0,
-                                };
+                                let mut fds = [
+                                    libc::pollfd {
+                                        fd,
+                                        events: libc::POLLIN,
+                                        revents: 0,
+                                    },
+                                    libc::pollfd {
+                                        fd: exited.as_ref().map_or(-1, |p| p.as_raw_fd()),
+                                        events: libc::POLLIN,
+                                        revents: 0,
+                                    },
+                                    libc::pollfd {
+                                        fd: wake_fd,
+                                        events: libc::POLLIN,
+                                        revents: 0,
+                                    },
+                                ];
+                                // The follower's output, its exit (stop and
+                                // player selection kill it) and seeks wake
+                                // this thread; it has no timer of its own.
+                                // Without pidfd (Linux before 5.3) it looks
+                                // once a second, as before.
+                                let timeout = if exited.is_some() { -1 } else { 1000 };
                                 unsafe {
-                                    libc::poll(&mut poll, 1, 1000);
+                                    libc::poll(fds.as_mut_ptr(), 3, timeout);
+                                }
+                                if fds[2].revents != 0 {
+                                    drain(wake_fd);
+                                    // Playing, the follower prints seeks
+                                    // itself; still, only the position moved.
+                                    if let (false, Some(event)) = (playing, last.as_ref()) {
+                                        if let Some((_, length)) = event.media.position {
+                                            if let Some(position) = position_reader
+                                                .as_mut()
+                                                .and_then(|reader| reader.read(&event.player))
+                                            {
+                                                let mut media = event.media.clone();
+                                                media.position =
+                                                    Some((position.min(length), length));
+                                                update(&state_worker, Some(media));
+                                            }
+                                        }
+                                    }
                                 }
                                 match stdout.read(&mut chunk) {
                                     Ok(0) => break,
@@ -309,9 +444,21 @@ impl Monitor {
                                                     event.media = fallback;
                                                 }
                                             }
-                                            update(&state_worker, Some(event.media));
+                                            if event.media.playing != playing {
+                                                playing = event.media.playing;
+                                                respawn = true;
+                                            }
+                                            update(&state_worker, Some(event.media.clone()));
+                                            last = Some(event);
                                         }
-                                        None => update(&state_worker, None),
+                                        None => {
+                                            if playing {
+                                                playing = false;
+                                                respawn = true;
+                                            }
+                                            last = None;
+                                            update(&state_worker, None)
+                                        }
                                     }),
                                     Err(error)
                                         if matches!(
@@ -320,6 +467,11 @@ impl Monitor {
                                                 | std::io::ErrorKind::Interrupted
                                         ) => {}
                                     Err(_) => break,
+                                }
+                                // Playing started or stopped: follow again with
+                                // (or without) the position.
+                                if respawn {
+                                    break;
                                 }
                                 // An escaped descendant might retain stdout even
                                 // after the leader exits. Never wait on that pipe
@@ -349,16 +501,28 @@ impl Monitor {
                     if stop_worker.load(Ordering::Acquire) {
                         break;
                     }
+                    if respawn {
+                        continue;
+                    }
                     // Some old playerctl versions do not support --follow or the
                     // formatted metadata. Preserve the bounded one-shot fallback.
                     let player = selected_worker.lock().ok().and_then(|p| p.clone());
-                    update(&state_worker, av::Media::read_player(player.as_deref()));
+                    let media = av::Media::read_player(player.as_deref());
+                    let found = media.is_some();
+                    update(&state_worker, media);
+                    // Without playerctl at all, look less and less often
+                    // (up to once a minute) instead of every two seconds.
+                    let pause = if found || crate::av::playerctl_installed() {
+                        Duration::from_secs(2)
+                    } else {
+                        let pause = missing;
+                        missing = (missing * 2).min(Duration::from_secs(60));
+                        pause
+                    };
                     let (lock, wake) = &*signal_worker;
                     let Ok(changed) = lock.lock() else { break };
                     if let Ok((mut changed, _)) =
-                        wake.wait_timeout_while(changed, Duration::from_secs(2), |changed| {
-                            !*changed
-                        })
+                        wake.wait_timeout_while(changed, pause, |changed| !*changed)
                     {
                         *changed = false;
                     }
@@ -372,6 +536,7 @@ impl Monitor {
             stop,
             signal,
             worker,
+            _seek_wake: seek_wake,
         }
     }
 

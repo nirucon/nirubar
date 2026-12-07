@@ -50,6 +50,7 @@ mod timer;
 mod tray;
 mod tz;
 mod updates;
+mod watch;
 mod weather;
 
 use config::{Config, Result, Theme};
@@ -319,29 +320,45 @@ fn exit_requested(read_fd: i32) -> bool {
     false
 }
 
-/// Wait for X, termination, a source update, or the next timer deadline.
-fn wait_readable2(x_fd: i32, exit_fd: i32, update_fd: i32, timeout_ms: i32) {
+/// Wait for X, termination, a source update, a watched change (files,
+/// devices, network: `watched`, a negative descriptor is skipped) or the next
+/// timer deadline. Returns which of the watched descriptors are readable.
+fn wait_readable2(
+    x_fd: i32,
+    exit_fd: i32,
+    update_fd: i32,
+    watched: [i32; 3],
+    timeout_ms: i32,
+) -> [bool; 3] {
+    let entry = |fd: i32| PollFd {
+        fd,
+        events: 1,
+        revents: 0,
+    };
     let mut pfds = [
-        PollFd {
-            fd: x_fd,
-            events: 1,
-            revents: 0,
-        },
-        PollFd {
-            fd: exit_fd,
-            events: 1,
-            revents: 0,
-        },
-        PollFd {
-            fd: update_fd,
-            events: 1,
-            revents: 0,
-        },
+        entry(x_fd),
+        entry(exit_fd),
+        entry(update_fd),
+        entry(watched[0]),
+        entry(watched[1]),
+        entry(watched[2]),
     ];
-    // SAFETY: three valid pollfds for the duration of the call.
+    // SAFETY: six valid pollfds for the duration of the call (poll ignores
+    // the negative ones).
     unsafe {
-        poll(pfds.as_mut_ptr(), 3, timeout_ms);
+        poll(pfds.as_mut_ptr(), pfds.len() as libc::nfds_t, timeout_ms);
     }
+    [
+        pfds[3].revents != 0,
+        pfds[4].revents != 0,
+        pfds[5].revents != 0,
+    ]
+}
+
+/// Milliseconds from `now` until `due`, rounded up, for poll(2).
+fn millis_until(now: std::time::Instant, due: std::time::Instant) -> i32 {
+    let wait = due.saturating_duration_since(now);
+    i32::try_from(wait.as_nanos().div_ceil(1_000_000)).unwrap_or(i32::MAX)
 }
 
 /// True when the event is a key press the panel dismisses on.
@@ -456,14 +473,33 @@ struct SniMenu {
     rows: Vec<sni::MenuRow>,
 }
 
-/// How often modules check their own files for changes: every 3 seconds.
-/// `NIRUBAR_FILE_CHECK_SECONDS` changes it (0 turns it off), for tests.
-fn file_check_every() -> Option<std::time::Duration> {
-    let seconds = std::env::var("NIRUBAR_FILE_CHECK_SECONDS")
+/// How often modules check their own files for changes (calendars.toml).
+/// With the file watch they look when a watched folder changed and on the
+/// minute; without it, every 3 seconds as before.
+/// `NIRUBAR_FILE_CHECK_SECONDS` sets a fixed interval (0 turns it off), for
+/// tests.
+fn file_check_every(watcher: &watch::Watcher) -> Option<std::time::Duration> {
+    let fixed = std::env::var("NIRUBAR_FILE_CHECK_SECONDS")
         .ok()
-        .and_then(|v| v.trim().parse::<u64>().ok())
-        .unwrap_or(3);
+        .and_then(|v| v.trim().parse::<u64>().ok());
+    let seconds = match fixed {
+        Some(seconds) => seconds,
+        None if watcher.coverage().folders => 0,
+        None => 3,
+    };
     (seconds > 0).then(|| std::time::Duration::from_secs(seconds))
+}
+
+/// One watcher for everything the modules asked to be woken for, and for
+/// each module whether it must be rendered every second anyway (a watch it
+/// needs could not be set up).
+fn watch_modules(modules: &[Box<dyn module::Module>]) -> (watch::Watcher, Vec<bool>) {
+    let wanted: Vec<Vec<watch::Watch>> = modules.iter().map(|m| m.watches()).collect();
+    let all: Vec<watch::Watch> = wanted.iter().flatten().cloned().collect();
+    let watcher = watch::Watcher::new(&all);
+    let coverage = watcher.coverage();
+    let polled = wanted.iter().map(|w| !coverage.covers(w)).collect();
+    (watcher, polled)
 }
 
 struct Bar {
@@ -547,6 +583,19 @@ struct Bar {
     /// When every module was last rendered. Between those renders a frame
     /// for a moving title renders only the modules that move.
     full_render_at: std::time::Instant,
+    /// When the modules have to be rendered again without an event: the
+    /// earliest [`module::Refresh`] of any module, asked after each full
+    /// render.
+    next_full: std::time::Instant,
+    /// Files, device events and network changes the modules watch.
+    watcher: watch::Watcher,
+    /// Per module: render every second, its watches are not in place.
+    polled: Vec<bool>,
+    /// When a delayed window title becomes due (`title_delay_seconds`).
+    title_due: Option<std::time::Instant>,
+    /// Calendar files are looked at when a watched folder changes (not when
+    /// `NIRUBAR_FILE_CHECK_SECONDS` sets a fixed interval or turns it off).
+    files_follow_watch: bool,
     /// The title as last read, reused by those in-between frames.
     title_cache: String,
     /// What the modules shared by every window rendered for this pass, so
@@ -920,6 +969,7 @@ impl Bar {
             states[0].layout_text.clone(),
             states[0].screen(),
         );
+        let (watcher, polled) = watch_modules(&modules);
         for state in states.iter_mut().skip(1) {
             state.screen_modules = screen_modules(&modules, icons, state);
         }
@@ -943,7 +993,7 @@ impl Bar {
             snapshot_dirty: true,
             presenting: false,
             files_checked: std::time::Instant::now(),
-            file_check_every: file_check_every(),
+            file_check_every: file_check_every(&watcher),
             watched_clients: std::collections::HashSet::new(),
             bar_x: first.bar_x,
             bar_y: first.bar_y,
@@ -975,6 +1025,11 @@ impl Bar {
             reopen: None,
             pending_steps: HashMap::new(),
             full_render_at: std::time::Instant::now(),
+            next_full: std::time::Instant::now(),
+            watcher,
+            polled,
+            title_due: None,
+            files_follow_watch: std::env::var_os("NIRUBAR_FILE_CHECK_SECONDS").is_none(),
             title_cache: String::new(),
             shared_rendered: Vec::new(),
             shared_full: true,
@@ -1729,7 +1784,10 @@ impl Bar {
         }
         let w = active?;
         let delay = std::time::Duration::from_secs(u64::from(self.cfg.bar.title_delay_seconds));
-        (self.title_since.elapsed() >= delay).then_some(w)
+        let shown = self.title_since.elapsed() >= delay;
+        // The bar no longer renders every second: wake when the title is due.
+        self.title_due = (!shown).then(|| self.title_since + delay);
+        shown.then_some(w)
     }
 
     fn compose(&mut self) -> Result<()> {
@@ -2176,7 +2234,7 @@ impl Bar {
                 .flatten()
                 .any(|s| s.last_frame.is_empty())
             || self.shared_rendered.len() != self.modules.len()
-            || self.full_render_at.elapsed() >= std::time::Duration::from_millis(1000);
+            || std::time::Instant::now() >= self.next_full;
         let previous = std::mem::take(&mut self.shared_rendered);
         let bar = &self.cfg.bar;
         self.shared_rendered = self
@@ -2198,9 +2256,31 @@ impl Bar {
             })
             .collect();
         if full {
-            self.full_render_at = std::time::Instant::now();
+            let now = std::time::Instant::now();
+            self.full_render_at = now;
+            self.next_full = self.next_full_render(now);
         }
         self.shared_full = full;
+    }
+
+    /// When the next full render is due without an event: the earliest
+    /// refresh any module asks for. A module whose watches could not be set
+    /// up is rendered every second, and a deadline that has passed without
+    /// being met is retried a second later (never a busy loop).
+    fn next_full_render(&self, now: std::time::Instant) -> std::time::Instant {
+        let second = now + std::time::Duration::from_secs(1);
+        let mut next = now + std::time::Duration::from_secs(24 * 3600);
+        for (i, m) in self.modules.iter().enumerate() {
+            let refresh = if self.polled.get(i).copied().unwrap_or(true) {
+                module::Refresh::EverySecond
+            } else {
+                m.refresh()
+            };
+            if let Some(due) = refresh.due(now, now) {
+                next = next.min(if due <= now { second } else { due });
+            }
+        }
+        next
     }
 
     /// Paint the current window when its frame changed.
@@ -3034,6 +3114,11 @@ impl Bar {
             name: self.monitor.as_ref().and_then(|m| m.name.clone()),
         };
         self.modules = module::build(&cfg, self.icons, self.layout_text.clone(), screen);
+        let (watcher, polled) = watch_modules(&self.modules);
+        self.file_check_every = file_check_every(&watcher);
+        self.watcher = watcher;
+        self.polled = polled;
+        self.next_full = std::time::Instant::now();
         let icons = self.icons;
         let modules = &self.modules;
         for state in self.parked.iter_mut().flatten() {
@@ -3101,19 +3186,57 @@ impl Bar {
                     // can wait for an event or the next second. A bar that
                     // repaints all the time burns a core for nothing.
                     self.flush_steps()?;
+                    // Otherwise sleep until a module's refresh is due (the
+                    // clock's next minute on an idle desktop), a delayed
+                    // title is due, or something wakes the bar.
+                    let now = std::time::Instant::now();
+                    let mut due = self.next_full;
+                    if let Some(title) = self.title_due {
+                        due = due.min(title);
+                    }
+                    if let Some(every) = self.file_check_every {
+                        due = due.min(self.files_checked + every);
+                    }
+                    let idle = millis_until(now, due);
                     let timeout = if !self.pending_steps.is_empty() {
-                        40
+                        40.min(idle)
                     } else if reopen {
-                        100
+                        100.min(idle)
                     } else if popup {
-                        250
+                        250.min(idle)
                     } else if self.modules.iter().any(|m| m.scrolling()) {
-                        33
+                        33.min(idle)
                     } else {
-                        1000
+                        idle
                     };
-                    wait_readable2(self.c.stream().as_raw_fd(), read_fd, update_fd, timeout);
-                    let source_changed = drain_updates(update_fd);
+                    let readable = wait_readable2(
+                        self.c.stream().as_raw_fd(),
+                        read_fd,
+                        update_fd,
+                        self.watcher.fds(),
+                        timeout,
+                    );
+                    let mut source_changed = drain_updates(update_fd);
+                    if self.watcher.changed(readable) {
+                        // A watched file, device or network changed: let
+                        // samplers look again, re-read calendar files, and
+                        // render everything.
+                        let check = self.files_follow_watch;
+                        for module in &mut self.modules {
+                            module.woken();
+                            if check {
+                                module.check_files();
+                            }
+                        }
+                        source_changed = true;
+                    }
+                    if self
+                        .title_due
+                        .is_some_and(|t| std::time::Instant::now() >= t)
+                    {
+                        self.title_due = None;
+                        self.invalidate_all(false);
+                    }
                     if source_changed {
                         // A source can change state without changing its text
                         // (for example play/pause at the same position).

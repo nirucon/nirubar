@@ -138,6 +138,73 @@ pub(crate) fn chosen(on: bool, label: &str) -> String {
     format!("{} {label}", if on { "●" } else { "○" })
 }
 
+/// When a module's text has to be rendered again without an event.
+///
+/// The bar sleeps until the earliest of these (or an event: X, a source
+/// thread, a watched file, a device or network change). Every module that
+/// says anything other than `EverySecond` has made sure that each change of
+/// its text either wakes the bar or happens at a time it names here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refresh {
+    /// Once a second: the module reads its state when it renders (the
+    /// default, and the behaviour of every module before 0.38).
+    EverySecond,
+    /// At the next wall-clock minute. Every module on this cadence (and the
+    /// clock) shares one wake-up a minute.
+    Minute,
+    /// At this instant, unless something wakes the bar earlier.
+    At(Instant),
+    /// Only when woken: its source thread or [`Module::watches`] report a
+    /// change.
+    OnChange,
+}
+
+impl Refresh {
+    /// The instant this asks for, given the last full render and now.
+    pub fn due(self, rendered: Instant, now: Instant) -> Option<Instant> {
+        match self {
+            Refresh::EverySecond => Some(rendered + Duration::from_secs(1)),
+            Refresh::Minute => Some(now + until_next_minute()),
+            Refresh::At(at) => Some(at),
+            Refresh::OnChange => None,
+        }
+    }
+}
+
+/// Time to the next wall-clock minute (plus a few milliseconds, so the
+/// clock reads the new minute when it renders).
+pub fn until_next_minute() -> Duration {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    let into = Duration::from_millis((now.as_millis() % 60_000) as u64);
+    Duration::from_secs(60).saturating_sub(into) + Duration::from_millis(5)
+}
+
+/// Whether a strftime/chrono format shows seconds (or finer), so the clock
+/// must be rendered every second: `%S`, `%T`, `%X`, `%r`, `%c`, `%s`, `%+`,
+/// `%f` and its `%.3f`-style forms.
+pub fn format_shows_seconds(format: &str) -> bool {
+    let mut chars = format.chars();
+    while let Some(c) = chars.next() {
+        if c != '%' {
+            continue;
+        }
+        // Padding flags, widths, `.` and `:` modifiers come before the
+        // specifier itself.
+        for spec in chars.by_ref() {
+            if matches!(spec, '-' | '_' | '0'..='9' | '^' | '#' | '.' | ':') {
+                continue;
+            }
+            if matches!(spec, 'S' | 'T' | 'X' | 'r' | 'c' | 's' | '+' | 'f') {
+                return true;
+            }
+            break;
+        }
+    }
+    false
+}
+
 /// One piece of the bar.
 pub trait Module {
     /// Stable name used in the config.
@@ -227,6 +294,41 @@ pub trait Module {
     fn step(&mut self, _delta: i32) -> Option<Control> {
         None
     }
+    /// When the text has to be rendered again without an event (see
+    /// [`Refresh`]). Asked after each full render.
+    fn refresh(&self) -> Refresh {
+        Refresh::EverySecond
+    }
+    /// The files, device events and network changes that can change the
+    /// text. Asked once when the bar starts or reloads. When the bar cannot
+    /// watch one of them, the module is rendered every second instead.
+    fn watches(&self) -> Vec<crate::watch::Watch> {
+        Vec::new()
+    }
+    /// Something in [`Module::watches`] changed (any module's): a sampler
+    /// can look again now.
+    fn woken(&mut self) {}
+}
+
+/// `$XDG_STATE_HOME/<rest>` (default `~/.local/state/<rest>`).
+pub(crate) fn state_dir(rest: &str) -> std::path::PathBuf {
+    std::env::var_os("XDG_STATE_HOME")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
+                .join(".local/state")
+        })
+        .join(rest)
+}
+
+/// `$XDG_CACHE_HOME/<rest>` (default `~/.cache/<rest>`).
+pub(crate) fn cache_dir(rest: &str) -> std::path::PathBuf {
+    std::env::var_os("XDG_CACHE_HOME")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".cache")
+        })
+        .join(rest)
 }
 
 /// A workspace cell. Kept separate from the text modules because the bar draws
@@ -332,6 +434,10 @@ pub struct Clock {
     events: crate::calendar::Watch,
     /// The configured browser, for a reminder's "open calendar" action.
     browser: Vec<String>,
+    /// The format shows seconds: render every second.
+    seconds: bool,
+    /// The last render, for the calendar's 20-second reminder cadence.
+    rendered: Instant,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -351,6 +457,9 @@ impl Clock {
             calendar_month: now.month(),
             events: crate::calendar::Watch::load(),
             browser: Vec::new(),
+            seconds: (cfg.show_time && format_shows_seconds(&cfg.time_format))
+                || (cfg.show_date && format_shows_seconds(&cfg.date_format)),
+            rendered: Instant::now(),
             show: match (cfg.show_date, cfg.show_time) {
                 (true, true) => Show::DateAndTime,
                 (true, false) => Show::Date,
@@ -378,6 +487,7 @@ impl Module for Clock {
         Side::Right
     }
     fn render(&mut self) -> String {
+        self.rendered = Instant::now();
         let now = chrono::Local::now();
         let d = now.format(&self.format_date).to_string();
         let t = now.format(&self.format_time).to_string();
@@ -426,6 +536,22 @@ impl Module for Clock {
     }
     fn check_files(&mut self) -> bool {
         self.events.check_files()
+    }
+    fn refresh(&self) -> Refresh {
+        if self.seconds {
+            return Refresh::EverySecond;
+        }
+        // Calendars: reminders are looked for every 20 seconds, as before.
+        if self.events.configured() {
+            let reminders = self.rendered + Duration::from_secs(20);
+            let minute = Instant::now() + until_next_minute();
+            return Refresh::At(reminders.min(minute));
+        }
+        Refresh::Minute
+    }
+    fn watches(&self) -> Vec<crate::watch::Watch> {
+        // calendars.toml and config.toml: added, edited or chmod-ed.
+        vec![crate::watch::Watch::Folder(crate::calendar::config_base())]
     }
     fn popup_navigate(&mut self, delta: i32) -> bool {
         let mut year = self.calendar_year;
@@ -510,6 +636,14 @@ impl Module for Battery {
     fn side(&self) -> Side {
         Side::Right
     }
+    fn refresh(&self) -> Refresh {
+        // Plugging in or out is a uevent; the charge itself is read at each
+        // minute (some batteries report every percent, many do not).
+        Refresh::Minute
+    }
+    fn watches(&self) -> Vec<crate::watch::Watch> {
+        vec![crate::watch::Watch::Uevent("power_supply")]
+    }
     fn render(&mut self) -> String {
         match status::battery() {
             Some(b) => {
@@ -592,6 +726,10 @@ impl Module for LayoutMode {
         }
         format!("{} {}", self.icons.layout, current)
     }
+    fn refresh(&self) -> Refresh {
+        // Set from the window manager's root property (an X event).
+        Refresh::OnChange
+    }
     fn popup(&mut self) -> Option<(String, Vec<String>)> {
         let current = self.current();
         let mut lines = vec![
@@ -630,6 +768,20 @@ impl Module for WorkMode {
     }
     fn side(&self) -> Side {
         Side::Right
+    }
+    fn refresh(&self) -> Refresh {
+        // Studio is a root property (an X event); the mode file is watched.
+        // A timed mode shows whole minutes left: render when that changes.
+        match status::mode_status() {
+            Some((_, seconds)) => {
+                let into = seconds % 60;
+                Refresh::At(Instant::now() + Duration::from_secs(if into == 0 { 60 } else { into }))
+            }
+            None => Refresh::OnChange,
+        }
+    }
+    fn watches(&self) -> Vec<crate::watch::Watch> {
+        vec![crate::watch::Watch::Folder(state_dir("niruwm"))]
     }
     fn render(&mut self) -> String {
         let timed = status::mode_status().map(|(name, seconds)| {
@@ -690,7 +842,7 @@ pub struct Display {
 }
 
 impl Display {
-    fn refresh(&mut self) {
+    fn reread(&mut self) {
         let now = std::time::Instant::now();
         // RandR events keep the list current, so reading it is free; only
         // the xrandr fallback is throttled.
@@ -713,15 +865,24 @@ impl Module for Display {
     fn side(&self) -> Side {
         Side::Right
     }
+    fn refresh(&self) -> Refresh {
+        // RandR events wake the bar; the xrandr fallback is read each second
+        // (and throttled to five).
+        if crate::displays::live() {
+            Refresh::OnChange
+        } else {
+            Refresh::EverySecond
+        }
+    }
     fn render(&mut self) -> String {
-        self.refresh();
+        self.reread();
         match &self.outputs {
             Some(outputs) => status::display_text(outputs, self.icons.display, &self.screen),
             None => String::new(),
         }
     }
     fn popup(&mut self) -> Option<(String, Vec<String>)> {
-        self.refresh();
+        self.reread();
         let mut lines = match &self.outputs {
             Some(outputs) => status::display_detail(outputs),
             None => vec!["display information unavailable (xrandr)".to_string()],
@@ -759,6 +920,12 @@ impl Module for Network {
     }
     fn side(&self) -> Side {
         Side::Right
+    }
+    fn refresh(&self) -> Refresh {
+        Refresh::OnChange
+    }
+    fn watches(&self) -> Vec<crate::watch::Watch> {
+        vec![crate::watch::Watch::Network]
     }
     fn render(&mut self) -> String {
         let state = if self.hide_wifi {
@@ -806,9 +973,21 @@ pub struct Tailscale {
 
 impl Tailscale {
     pub fn new(icons: status::Icons, use_icons: bool) -> Self {
-        let snapshot = Cached::new(std::time::Duration::from_secs(5), || {
+        // tailscaled tells its IPN bus watchers about every state and
+        // network map change; the bus kicks this sampler. With the bus, a
+        // look a minute is only a safety net; without it (the CLI), every
+        // five seconds as before.
+        let interval = if tailscale::bus_available() {
+            std::time::Duration::from_secs(60)
+        } else {
+            std::time::Duration::from_secs(5)
+        };
+        let snapshot = Cached::new(interval, || {
             tailscale::installed().then(tailscale::snapshot).flatten()
         });
+        if tailscale::bus_available() {
+            snapshot.kick_on(tailscale::watch_bus);
+        }
         Self {
             icons,
             use_icons,
@@ -827,6 +1006,15 @@ impl Module for Tailscale {
     fn render(&mut self) -> String {
         let snapshot = self.snapshot.get();
         tailscale::text(snapshot.as_ref(), self.icons.tailscale, self.use_icons)
+    }
+    fn refresh(&self) -> Refresh {
+        Refresh::OnChange
+    }
+    fn watches(&self) -> Vec<crate::watch::Watch> {
+        vec![crate::watch::Watch::Network]
+    }
+    fn woken(&mut self) {
+        self.snapshot.kick();
     }
     fn popup(&mut self) -> Option<(String, Vec<String>)> {
         let snapshot = self.snapshot.get();
@@ -893,6 +1081,9 @@ impl Module for Share {
     }
     fn render(&mut self) -> String {
         self.icons.share.to_string()
+    }
+    fn refresh(&self) -> Refresh {
+        Refresh::OnChange
     }
     fn controls(&self) -> Option<Control> {
         Some(Control::ui(
@@ -971,6 +1162,10 @@ impl Module for Nirusec {
         }
         self.icons.nirusec.to_string()
     }
+    fn refresh(&self) -> Refresh {
+        // The cache is looked at (and a stale one refreshed) each minute.
+        Refresh::Minute
+    }
     fn popup(&mut self) -> Option<(String, Vec<String>)> {
         if !nirusec_installed() {
             return None;
@@ -1048,7 +1243,10 @@ impl Wifi {
         Self {
             icons,
             use_icons,
-            sample: Cached::new(Duration::from_secs(1), || Some(status::wifi_state())),
+            // The bar shows connected or not; links, addresses and radio
+            // switches wake the bar and kick this sampler. The signal for
+            // the panel is read again when the panel opens.
+            sample: Cached::new(Duration::from_secs(30), || Some(status::wifi_state())),
         }
     }
 }
@@ -1070,11 +1268,26 @@ impl Module for Wifi {
             .unwrap_or_default()
     }
     fn popup(&mut self) -> Option<(String, Vec<String>)> {
+        // The sample is at most half a minute old; look again for the next
+        // time the panel opens.
+        self.sample.kick();
         let state = self.sample.get()?;
         if !state.present {
             return None;
         }
         Some(("Wi-Fi".into(), status::wifi_detail(state)))
+    }
+    fn refresh(&self) -> Refresh {
+        Refresh::OnChange
+    }
+    fn watches(&self) -> Vec<crate::watch::Watch> {
+        vec![
+            crate::watch::Watch::Network,
+            crate::watch::Watch::Uevent("rfkill"),
+        ]
+    }
+    fn woken(&mut self) {
+        self.sample.kick();
     }
     fn controls(&self) -> Option<Control> {
         status::wifi_present()
@@ -1097,7 +1310,7 @@ pub(crate) struct Cached<T> {
 
 impl<T> Cached<T>
 where
-    T: Clone + Send + 'static,
+    T: Clone + PartialEq + Send + 'static,
 {
     pub(crate) fn new(
         interval: std::time::Duration,
@@ -1115,7 +1328,13 @@ where
             .spawn(move || loop {
                 let sample = probe();
                 if let Ok(mut latest) = shared.lock() {
-                    *latest = sample;
+                    // The bar no longer renders every second: a new value
+                    // wakes it.
+                    if *latest != sample {
+                        *latest = sample;
+                        drop(latest);
+                        crate::wake_update();
+                    }
                 }
                 let (lock, wake) = &*stopping;
                 let Ok(state) = lock.lock() else {
@@ -1145,11 +1364,38 @@ where
 
     /// Look again now (after an action changed what it shows).
     pub(crate) fn kick(&self) {
-        let (lock, wake) = &*self.stop;
+        Self::kick_shared(&self.stop);
+    }
+
+    fn kick_shared(stop: &(std::sync::Mutex<(bool, bool)>, std::sync::Condvar)) {
+        let (lock, wake) = stop;
         if let Ok(mut state) = lock.lock() {
             state.1 = true;
             wake.notify_one();
         }
+    }
+
+    /// Run `watch` on its own thread and look again whenever it reports a
+    /// change (`true`). It is asked to stop (its callback returns false) on
+    /// its next call after this sampler is gone.
+    pub(crate) fn kick_on(&self, watch: fn(&dyn Fn(bool) -> bool)) {
+        let stop = std::sync::Arc::downgrade(&self.stop);
+        let _ = std::thread::Builder::new()
+            .name("nirubar-watch".into())
+            .spawn(move || {
+                watch(&|changed| match stop.upgrade() {
+                    Some(stop) => {
+                        if stop.0.lock().is_ok_and(|state| state.0) {
+                            return false;
+                        }
+                        if changed {
+                            Self::kick_shared(&stop);
+                        }
+                        true
+                    }
+                    None => false,
+                })
+            });
     }
 }
 
@@ -1265,6 +1511,10 @@ impl Module for Bluetooth {
     fn side(&self) -> Side {
         Side::Right
     }
+    fn refresh(&self) -> Refresh {
+        // BlueZ signals (or the CLI sampler) wake the bar.
+        Refresh::OnChange
+    }
     fn render(&mut self) -> String {
         let snap = self.monitor.snapshot();
         self.connected = snap.powered && snap.devices.iter().any(|d| d.connected);
@@ -1372,6 +1622,15 @@ impl Module for Dictation {
     fn side(&self) -> Side {
         Side::Right
     }
+    fn refresh(&self) -> Refresh {
+        Refresh::OnChange
+    }
+    fn watches(&self) -> Vec<crate::watch::Watch> {
+        crate::dictation::state_folder()
+            .map(crate::watch::Watch::Folder)
+            .into_iter()
+            .collect()
+    }
     fn render(&mut self) -> String {
         self.view = self.reader.view();
         crate::dictation::text(self.view, self.reader.agent()).to_string()
@@ -1425,7 +1684,7 @@ impl Privacy {
         }
     }
 
-    fn refresh(&mut self) {
+    fn reread(&mut self) {
         self.usage = crate::privacy::Usage::new(
             self.monitor.snapshot(),
             self.dictation.view() == crate::dictation::View::Recording,
@@ -1441,15 +1700,28 @@ impl Module for Privacy {
     fn side(&self) -> Side {
         Side::Right
     }
+    fn refresh(&self) -> Refresh {
+        // PipeWire's follower wakes the bar; dictation and recording state
+        // files are watched.
+        Refresh::OnChange
+    }
+    fn watches(&self) -> Vec<crate::watch::Watch> {
+        let mut watches: Vec<crate::watch::Watch> = crate::dictation::state_folder()
+            .map(crate::watch::Watch::Folder)
+            .into_iter()
+            .collect();
+        watches.push(crate::watch::Watch::Folder(state_dir("niruclip")));
+        watches
+    }
     fn render(&mut self) -> String {
-        self.refresh();
+        self.reread();
         crate::privacy::text(&self.usage).to_string()
     }
     fn tint(&self) -> Tint {
         Tint::Alert
     }
     fn popup(&mut self) -> Option<(String, Vec<String>)> {
-        self.refresh();
+        self.reread();
         Some(("Privacy".into(), crate::privacy::detail(&self.usage)))
     }
 }
@@ -1480,6 +1752,10 @@ impl Module for Scratchpad {
     }
     fn side(&self) -> Side {
         Side::Right
+    }
+    fn refresh(&self) -> Refresh {
+        // From the window manager's root properties (X events).
+        Refresh::OnChange
     }
     fn render(&mut self) -> String {
         let slots = crate::scratchpad::current();
@@ -1515,7 +1791,10 @@ impl Module for Scratchpad {
     }
 }
 
-pub struct Recording;
+pub struct Recording {
+    /// The last render showed a running recording (its clock ticks).
+    running: bool,
+}
 
 impl Module for Recording {
     fn name(&self) -> &'static str {
@@ -1524,8 +1803,22 @@ impl Module for Recording {
     fn side(&self) -> Side {
         Side::Right
     }
+    fn refresh(&self) -> Refresh {
+        // A running recording shows its seconds; otherwise the state file
+        // is watched.
+        if self.running {
+            Refresh::EverySecond
+        } else {
+            Refresh::OnChange
+        }
+    }
+    fn watches(&self) -> Vec<crate::watch::Watch> {
+        vec![crate::watch::Watch::Folder(state_dir("niruclip"))]
+    }
     fn render(&mut self) -> String {
-        crate::recording::text()
+        let text = crate::recording::text();
+        self.running = text.starts_with("● rec ");
+        text
     }
     fn popup(&mut self) -> Option<(String, Vec<String>)> {
         Some(("NIRUCLIP recording".into(), crate::recording::detail()))
@@ -1568,6 +1861,10 @@ impl Module for Microphone {
     }
     fn side(&self) -> Side {
         Side::Right
+    }
+    fn refresh(&self) -> Refresh {
+        // PipeWire's follower (or the fallback sampler) wakes the bar.
+        Refresh::OnChange
     }
     fn render(&mut self) -> String {
         crate::microphone::text(
@@ -1752,6 +2049,10 @@ impl Module for Volume {
     fn side(&self) -> Side {
         Side::Right
     }
+    fn refresh(&self) -> Refresh {
+        // The audio monitor wakes the bar on every change.
+        Refresh::OnChange
+    }
     fn render(&mut self) -> String {
         match self.sample.snapshot() {
             Some(v) => av::volume_text(&v, &self.icons),
@@ -1880,6 +2181,11 @@ impl Module for Media {
     }
     fn side(&self) -> Side {
         Side::Right
+    }
+    fn refresh(&self) -> Refresh {
+        // The playerctl follower wakes the bar (once a second while playing,
+        // for the progress line); a moving title has its own frame timer.
+        Refresh::OnChange
     }
     fn render(&mut self) -> String {
         let Some(m) = self.sample.snapshot() else {
@@ -2021,6 +2327,20 @@ impl Module for Updates {
     fn side(&self) -> Side {
         Side::Right
     }
+    fn refresh(&self) -> Refresh {
+        // The counts are cached files (watched) refreshed by checks that
+        // are started from here when due: look each minute.
+        Refresh::Minute
+    }
+    fn watches(&self) -> Vec<crate::watch::Watch> {
+        let mut watches = vec![crate::watch::Watch::Folder(cache_dir("nirubar"))];
+        watches.extend(
+            crate::nirux_update::folders()
+                .into_iter()
+                .map(crate::watch::Watch::Folder),
+        );
+        watches
+    }
     fn render(&mut self) -> String {
         let mut parts = Vec::new();
         if let Some(n) = updates::cached(self.every) {
@@ -2134,6 +2454,10 @@ impl Module for Disk {
     }
     fn side(&self) -> Side {
         Side::Right
+    }
+    fn refresh(&self) -> Refresh {
+        // Sampled by its own thread, which wakes the bar on a change.
+        Refresh::OnChange
     }
     fn render(&mut self) -> String {
         crate::disk::text(&crate::disk::snapshot(), self.warn, self.icons.disk)
@@ -2426,6 +2750,14 @@ impl Module for Restart {
     fn side(&self) -> Side {
         Side::Right
     }
+    fn refresh(&self) -> Refresh {
+        // The check runs on a worker when due (eight seconds after start,
+        // then every ten minutes) and wakes the bar when it has answered.
+        match self.monitor.next_due() {
+            Some(at) => Refresh::At(at),
+            None => Refresh::OnChange,
+        }
+    }
     fn render(&mut self) -> String {
         crate::restart::label(&self.monitor.entries(), self.icons.restart)
     }
@@ -2468,6 +2800,15 @@ impl Module for NiruxUpdate {
     }
     fn side(&self) -> Side {
         Side::Right
+    }
+    fn refresh(&self) -> Refresh {
+        Refresh::Minute
+    }
+    fn watches(&self) -> Vec<crate::watch::Watch> {
+        crate::nirux_update::folders()
+            .into_iter()
+            .map(crate::watch::Watch::Folder)
+            .collect()
     }
     fn render(&mut self) -> String {
         if let Some(version) = crate::nirux_update::activation_pending() {
@@ -2715,6 +3056,13 @@ impl Module for Brightness {
     }
     fn side(&self) -> Side {
         Side::Right
+    }
+    fn refresh(&self) -> Refresh {
+        // A brightness change through sysfs or a hotkey is a backlight uevent.
+        Refresh::OnChange
+    }
+    fn watches(&self) -> Vec<crate::watch::Watch> {
+        vec![crate::watch::Watch::Uevent("backlight")]
     }
     fn render(&mut self) -> String {
         match status::backlight_percent() {
@@ -3046,6 +3394,10 @@ impl Module for WeatherModule {
     fn side(&self) -> Side {
         Side::Right
     }
+    fn refresh(&self) -> Refresh {
+        // Fetches are started from here when due and wake the bar when done.
+        Refresh::Minute
+    }
     fn render(&mut self) -> String {
         self.weather.summary(&self.icons)
     }
@@ -3357,7 +3709,7 @@ pub fn build(
                 monitor: crate::bluetooth::Monitor::new(),
                 connected: false,
             })),
-            "recording" => out.push(Box::new(Recording)),
+            "recording" => out.push(Box::new(Recording { running: false })),
             "scratchpad" => out.push(Box::new(Scratchpad::new(icons))),
             "dictation" => out.push(Box::new(Dictation::new())),
             "privacy" => out.push(Box::new(Privacy::new())),

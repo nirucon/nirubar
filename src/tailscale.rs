@@ -100,6 +100,70 @@ fn local_status(path: &std::path::Path) -> Option<Vec<u8>> {
     http_body(&response)
 }
 
+/// Whether tailscaled's socket is there, so its IPN bus can be watched.
+pub fn bus_available() -> bool {
+    socket().is_some()
+}
+
+/// Follow tailscaled's IPN bus (`/localapi/v0/watch-ipn-bus`): the daemon
+/// writes a notification for every change of its state, preferences and
+/// network map, and nothing while nothing changes. `event(true)` is called
+/// for each notification (with private keys left out, rate limited by the
+/// daemon); `event(false)` every ten minutes without one, and the watch
+/// ends when either returns false. A lost connection is tried again with a
+/// growing pause (5 s to 5 min).
+pub fn watch_bus(event: &dyn Fn(bool) -> bool) {
+    // NotifyNoPrivateKeys (16) | NotifyRateLimit (256).
+    const REQUEST: &[u8] = b"GET /localapi/v0/watch-ipn-bus?mask=272 HTTP/1.1\r\nHost: local-tailscaled.sock\r\nSec-Tailscale: localapi\r\n\r\n";
+    let mut pause = Duration::from_secs(5);
+    loop {
+        let connected = socket().and_then(|path| {
+            let mut stream = std::os::unix::net::UnixStream::connect(path).ok()?;
+            stream.set_write_timeout(Some(TIMEOUT)).ok()?;
+            stream.write_all(REQUEST).ok()?;
+            stream
+                .set_read_timeout(Some(Duration::from_secs(600)))
+                .ok()?;
+            Some(stream)
+        });
+        if let Some(mut stream) = connected {
+            let mut buf = [0u8; 16 * 1024];
+            let mut first = true;
+            loop {
+                match stream.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(_) => {
+                        // The first read is the response head: not a change.
+                        if !first && !event(true) {
+                            return;
+                        }
+                        first = false;
+                        pause = Duration::from_secs(5);
+                    }
+                    Err(e)
+                        if matches!(
+                            e.kind(),
+                            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                        ) =>
+                    {
+                        if !event(false) {
+                            return;
+                        }
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                    Err(_) => break,
+                }
+            }
+        }
+        // The daemon restarted or is not up: the state changed, look again.
+        if !event(true) {
+            return;
+        }
+        std::thread::sleep(pause);
+        pause = (pause * 2).min(Duration::from_secs(300));
+    }
+}
+
 /// Whether Tailscale is here at all: its daemon's socket or its CLI. Only
 /// file checks, no process.
 pub fn installed() -> bool {

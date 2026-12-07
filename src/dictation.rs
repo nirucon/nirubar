@@ -31,6 +31,11 @@ pub enum View {
     Hidden,
 }
 
+/// The folder of NIRUDICTATE's state file, for the bar's file watch.
+pub(crate) fn state_folder() -> Option<PathBuf> {
+    state_path().parent().map(PathBuf::from)
+}
+
 fn state_path() -> PathBuf {
     match std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
