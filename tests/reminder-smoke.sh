@@ -78,7 +78,7 @@ printf '#!/bin/sh\nexit 0\n' > "$T/bin/nirux"
 chmod 755 "$T/bin/nirux"
 printf 'browser = ["%s"]\n' "$T/browser" > "$H/.config/niruwm/config.toml"
 
-Xvfb "$DISP" -screen 0 2560x800x24 -nolisten tcp >"$T/xvfb.log" 2>&1 &
+Xvfb "$DISP" -screen 0 2560x800x24 -nolisten tcp -noreset >"$T/xvfb.log" 2>&1 &
 PIDS="$PIDS $!"
 i=0
 while [ ! -S "/tmp/.X11-unix/X$NUM" ]; do

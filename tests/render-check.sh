@@ -5,12 +5,12 @@
 set -eu
 BIN="${1:?path to nirubar binary}"
 export DISPLAY=${XVFB_DISPLAY:-:99}
-Xvfb "$DISPLAY" -screen 0 1280x36x24 -nolisten tcp >/tmp/xvfb.log 2>&1 &
+Xvfb "$DISPLAY" -screen 0 1280x36x24 -nolisten tcp -noreset >/tmp/xvfb.log 2>&1 &
 XVFB=$!
 trap 'kill $XVFB 2>/dev/null || :' EXIT INT TERM
 # Wait for the server socket.
 i=0
-while [ ! -S /tmp/.X11-unix/X99 ]; do
+while [ ! -S "/tmp/.X11-unix/X${DISPLAY#:}" ]; do
   i=$((i + 1)); [ "$i" -gt 100 ] && { echo "Xvfb did not start"; cat /tmp/xvfb.log; exit 1; }
   sleep 0.1
 done

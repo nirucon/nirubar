@@ -2,6 +2,13 @@
 
 Earlier releases are described in their release notes and commit messages.
 
+## Unreleased (fix-flaky)
+
+- Fix: a bar that starts after the bar reading PipeWire (a restarted bar,
+  a newly plugged monitor) shows volume and microphone at once instead of
+  only after the next audio change. The snapshot it read while joining
+  was dropped because its modules did not exist yet.
+
 ## 0.36.0
 
 - Built on NIRUKIT's theme and text layers (roadmap phase 2, step 7). The

@@ -44,7 +44,7 @@ media_width = 12
 CONFIG
 export DISPLAY=${XVFB_DISPLAY:-:96} XDG_CONFIG_HOME=$TEST/config PROBE_LOG=$TEST/probes FOLLOW_PID=$TEST/follower.pid
 export PATH=$TEST/bin:$PATH
-Xvfb "$DISPLAY" -screen 0 1280x80x24 -nolisten tcp > "$TEST/xvfb.log" 2>&1 & XVFB=$!
+Xvfb "$DISPLAY" -screen 0 1280x80x24 -nolisten tcp -noreset > "$TEST/xvfb.log" 2>&1 & XVFB=$!
 sleep 1
 "$BIN" > "$TEST/bar.log" 2>&1 & BAR=$!
 sleep 1
