@@ -2,10 +2,11 @@
 
 Earlier releases are described in their release notes and commit messages.
 
-## Unreleased (p45-idle)
+## 0.38.0 (2026-12-07)
 
-Version 0.38.0. Works with NIRUWM 0.40.0 and later; nothing has to ship
-together. No look or feature changed (golden images are identical).
+Works with NIRUWM 0.40.0 and later; nothing has to ship together. The
+binding mode in the layout module needs NIRUWM 0.41.0. Golden images are
+identical to 0.37.0.
 
 - **The bar sleeps while nothing changes.** It no longer redraws every
   second. Each module says when it can change next: the clock at the next
@@ -40,6 +41,16 @@ together. No look or feature changed (golden images are identical).
   when the filter is refused, the kernel's broadcast is read unfiltered as
   before. `NIRU_UEVENT_KERNEL=1` forces that. The code is `src/uevent.rs`,
   the same file in NIRUBAR, NIRUNOTIFY and NIRUWM.
+- The `layout` module shows NIRUWM's binding mode beside the layout, for
+  example `tile [resize]`, while a mode is in effect or NIRUWM waits for the
+  next key of a chord or a mark (`[chord]`, `[mark set]`). It reads the
+  `_NIRUWM_MODE` root property (UTF8_STRING, set by NIRUWM 0.41 and later)
+  when the root changes; an older NIRUWM never sets it and nothing changes.
+- New module `rootname`, off by default: the root window's name as a status
+  script sets it with `xsetroot -name` (dwm style), Latin-1 or UTF-8, one
+  line, at most 120 characters. Add `rootname` to `[bar] modules` to show
+  it. It is read when the root changes, never polled, and only when the
+  module is in the list.
 
 ## 0.37.0 (2026-12-07)
 

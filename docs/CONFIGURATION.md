@@ -22,11 +22,12 @@ options have their own optional file: `~/.config/nirubar/config.toml`. Calendar 
 | `brightness` | Backlight percentage; hidden without a readable backlight |
 | `media` | Playing title; right-click play/pause, scroll previous/next, middle-click next player |
 | `powerprofile` | Active power profile; right-click next profile, middle-click launcher selector |
-| `layout` | Current NIRUWM layout; click for the list. Scroll shows `scroll 1`/`scroll 2` and lists the column controls |
+| `layout` | Current NIRUWM layout; click for the list. Scroll shows `scroll 1`/`scroll 2` and lists the column controls. A NIRUWM binding mode is shown after it, as `tile [resize]` |
 | `bluetooth` | Adapter/device state; right-click power, middle-click device selector |
 | `updates` | Available package updates; click for details and command |
 | `pulse` | CPU and memory; click for a graph of the last minute |
 | `uptime` | Uptime; panel also shows memory use and fullest filesystem |
+| `rootname` | Off by default. The root window name a status script sets with `xsetroot -name`, at most 120 characters |
 | `sun` | Sunrise and sunset for the configured coordinates |
 | `weather` | An icon for the sky (sun, moon, cloud, rain, snow, storm) and the temperature; the panel shows the place, conditions and an eight-hour rain timeline |
 | `clock` | Date and time |

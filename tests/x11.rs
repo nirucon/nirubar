@@ -1841,3 +1841,114 @@ fn calendars_toml_is_reread_on_reload_and_when_the_file_changes() {
     drop(bar);
     std::fs::remove_dir_all(directory).unwrap();
 }
+
+#[test]
+#[ignore = "requires isolated X server and font"]
+fn the_root_name_and_the_binding_mode_are_shown_from_root_properties() {
+    let directory = std::env::temp_dir().join(format!("nirubar-rootname-{}", std::process::id()));
+    std::fs::create_dir_all(directory.join("niruwm")).unwrap();
+    let (c, screen) = x11rb::connect(None).unwrap();
+    let root = c.setup().roots[screen].root;
+    let width = c.setup().roots[screen].width_in_pixels as i16;
+    let atom = |name: &str| {
+        c.intern_atom(false, name.as_bytes())
+            .unwrap()
+            .reply()
+            .unwrap()
+            .atom
+    };
+    let mode = atom("_NIRUWM_MODE");
+    let layout = atom("_NIRUWM_LAYOUT");
+    let utf8 = atom("UTF8_STRING");
+    let set = |prop: Atom, ty: Atom, value: &[u8]| {
+        c.change_property8(PropMode::REPLACE, root, prop, ty, value)
+            .unwrap();
+        c.flush().unwrap();
+    };
+    set(mode, utf8, b"");
+    set(layout, utf8, b"tile");
+    set(AtomEnum::WM_NAME.into(), AtomEnum::STRING.into(), b"");
+    let ink = || -> usize {
+        let Ok(reply) = c
+            .get_image(ImageFormat::Z_PIXMAP, root, width - 400, 2, 396, 20, !0)
+            .unwrap()
+            .reply()
+        else {
+            return 0;
+        };
+        reply
+            .data
+            .chunks(4)
+            .filter(|p| {
+                (u32::from(p[2]) << 16 | u32::from(p[1]) << 8 | u32::from(p[0])) != 0x0f0f10
+            })
+            .count()
+    };
+    let wait_for = |what: &str, check: &dyn Fn() -> bool| {
+        let until = Instant::now() + Duration::from_secs(5);
+        while !check() {
+            assert!(Instant::now() < until, "{what}");
+            thread::sleep(Duration::from_millis(50));
+        }
+    };
+    let background = || {
+        let image = c
+            .get_image(ImageFormat::Z_PIXMAP, root, width - 2, 3, 1, 1, !0)
+            .unwrap()
+            .reply()
+            .unwrap();
+        let d = &image.data;
+        (u32::from(d[2]) << 16) | (u32::from(d[1]) << 8) | u32::from(d[0])
+    };
+    let bar = |modules: &str| {
+        std::fs::write(
+            directory.join("niruwm/config.toml"),
+            format!(
+                "theme = \"niru-noir\"\n[bar]\nmodules = [{modules}]\ntray = false\npopup_timeout_seconds = 0\n"
+            ),
+        )
+        .unwrap();
+        Process(
+            Command::new(env!("CARGO_BIN_EXE_nirubar"))
+                .env("XDG_CONFIG_HOME", &directory)
+                .env("XDG_STATE_HOME", directory.join("state"))
+                .spawn()
+                .unwrap(),
+        )
+    };
+
+    // `rootname`: empty until a status script names the root.
+    {
+        let _bar = bar("\"rootname\"");
+        wait_for("the bar draws", &|| background() == 0x0f0f10);
+        thread::sleep(Duration::from_millis(300));
+        assert_eq!(ink(), 0, "no root name: nothing is drawn");
+        // As `xsetroot -name` writes it: Latin-1 STRING.
+        set(
+            AtomEnum::WM_NAME.into(),
+            AtomEnum::STRING.into(),
+            b"load 0.42 | Ume\xe5",
+        );
+        wait_for("the root name is shown", &|| ink() > 20);
+        set(AtomEnum::WM_NAME.into(), AtomEnum::STRING.into(), b"");
+        wait_for("an empty root name is gone again", &|| ink() == 0);
+    }
+    thread::sleep(Duration::from_millis(300));
+
+    // `layout` with a binding mode: more text while the mode lasts.
+    {
+        let _bar = bar("\"layout\"");
+        wait_for("the bar draws", &|| background() == 0x0f0f10);
+        wait_for("the layout is shown", &|| ink() > 20);
+        thread::sleep(Duration::from_millis(200));
+        let plain = ink();
+        set(mode, utf8, b"resize");
+        wait_for("the binding mode is shown", &|| ink() > plain + 20);
+        set(mode, utf8, b"");
+        wait_for("the binding mode is gone again", &|| ink() == plain);
+    }
+    c.delete_property(root, mode).unwrap();
+    c.delete_property(root, layout).unwrap();
+    c.flush().unwrap();
+    std::fs::remove_dir_all(directory).unwrap();
+}

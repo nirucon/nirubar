@@ -201,6 +201,7 @@ position = "top"
 #   updates     packages that can be upgraded, NIRUX release/activation status
 #   pulse       cpu and memory, with a graph in the panel
 #   uptime      how long the machine has been on
+#   rootname    the root window name from `xsetroot -name` (off by default)
 #   sun         sunrise and sunset, from top-level coordinates above
 #   battery     laptops only; other machines show nothing. The panel shows
 #               the battery health, charge cycles and a 24 h charge graph
