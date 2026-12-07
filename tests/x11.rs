@@ -1617,14 +1617,20 @@ fn reading_panels_stay_open_past_the_global_timeout_and_quick_panels_close() {
     thread::sleep(Duration::from_millis(300));
     let children = || c.query_tree(root).unwrap().reply().unwrap().children.len();
     let baseline = children();
-    // Open the module's panel; retry while the bar is still painting.
+    // Open the module's panel; retry while the bar is still painting. The
+    // panel is seen within 20 ms of mapping, and a click is repeated only
+    // after a second without a panel (a second click on a panel that was
+    // about to map would close it again, or time it from the first click).
     let open = || {
         let until = Instant::now() + Duration::from_secs(5);
         loop {
             click_at(width - 20);
-            thread::sleep(Duration::from_millis(250));
-            if children() > baseline {
-                return Instant::now();
+            let wait = Instant::now() + Duration::from_secs(1);
+            while Instant::now() < wait {
+                if children() > baseline {
+                    return Instant::now();
+                }
+                thread::sleep(Duration::from_millis(20));
             }
             assert!(Instant::now() < until, "a click opens the panel");
         }
