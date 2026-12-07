@@ -48,26 +48,37 @@ fn parse_record(bytes: &[u8]) -> Option<FollowEvent> {
 /// MPRIS player runs at another rate. Read the actual Position property over
 /// the existing D-Bus stack without a per-second process launch.
 struct PositionReader {
-    runtime: tokio::runtime::Runtime,
+    /// The shared runtime, taken on the first read: a player that never
+    /// needs its position read never starts it.
+    runtime: Option<&'static tokio::runtime::Handle>,
     connection: Option<zbus::Connection>,
+}
+
+/// The connection closes inside the runtime, like the readers in `objects`.
+impl Drop for PositionReader {
+    fn drop(&mut self) {
+        if let Some(runtime) = self.runtime {
+            let _inside = runtime.enter();
+            self.connection.take();
+        }
+    }
 }
 
 impl PositionReader {
     fn new() -> Option<Self> {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .ok()?;
         Some(Self {
-            runtime,
+            runtime: None,
             connection: None,
         })
     }
 
     fn read(&mut self, player: &str) -> Option<u64> {
+        if self.runtime.is_none() {
+            self.runtime = crate::rt::handle();
+        }
+        let runtime = self.runtime?;
         if self.connection.is_none() {
-            let connection = self
-                .runtime
+            let connection = runtime
                 .block_on(async {
                     tokio::time::timeout(Duration::from_millis(200), zbus::Connection::session())
                         .await
@@ -78,8 +89,7 @@ impl PositionReader {
         }
         let connection = self.connection.as_ref()?;
         let destination = format!("org.mpris.MediaPlayer2.{player}");
-        let position = self
-            .runtime
+        let position = runtime
             .block_on(async {
                 tokio::time::timeout(Duration::from_millis(200), async {
                     let proxy = zbus::proxy::Builder::<zbus::Proxy<'_>>::new(connection)

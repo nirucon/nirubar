@@ -1,6 +1,7 @@
 //! StatusNotifierItem, the D-Bus tray protocol.
 //!
-//! A small background thread owns a Tokio runtime and a `system_tray::Client`.
+//! A background task on the bar's one Tokio runtime (`rt.rs`) owns a
+//! `system_tray::Client`.
 //! The bar only reads a thread-safe snapshot, so a slow or absent bus never
 //! blocks drawing or input. The `StatusNotifierWatcher` registry runs apart
 //! from this host, in `sni_watcher.rs`. Every call the host makes to an item
@@ -11,7 +12,6 @@ use crate::config::Result;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc as std_mpsc, Arc, Mutex, OnceLock};
-use std::thread;
 use system_tray::client::{ActivateRequest, Client};
 use system_tray::data::BaseMap;
 use system_tray::item::{IconPixmap, Status, StatusNotifierItem};
@@ -87,7 +87,7 @@ pub struct MenuRow {
     pub depth: usize,
 }
 
-/// A running SNI host. Dropping it stops the background thread.
+/// A running SNI host. Dropping it stops the background task.
 pub struct Host {
     snapshot: Arc<Mutex<Vec<Item>>>,
     commands: mpsc::UnboundedSender<Command>,
@@ -119,10 +119,10 @@ impl Host {
         let (ready_tx, _ready_rx) = std_mpsc::channel();
         let (commands, command_rx) = mpsc::unbounded_channel();
         let (shutdown, shutdown_rx) = watch::channel(false);
-        let thread_snapshot = snapshot.clone();
-        thread::Builder::new()
-            .name("nirubar-sni".into())
-            .spawn(move || run(thread_snapshot, command_rx, shutdown_rx, ready_tx))?;
+        let task_snapshot = snapshot.clone();
+        if !crate::rt::spawn(run(task_snapshot, command_rx, shutdown_rx, ready_tx)) {
+            return Err("no D-Bus runtime".into());
+        }
         Ok(Some(Self {
             snapshot,
             commands,
@@ -184,33 +184,26 @@ impl Drop for Host {
     }
 }
 
-fn run(
+async fn run(
     snapshot: Arc<Mutex<Vec<Item>>>,
     command_rx: mpsc::UnboundedReceiver<Command>,
     mut shutdown_rx: watch::Receiver<bool>,
     ready_tx: std_mpsc::Sender<std::result::Result<(), String>>,
 ) {
-    // The watcher answers on its own connection and thread, so this host
+    // The watcher answers on its own connection and task, so this host
     // waiting on a slow item can never stall it. Start it first so the host
-    // registers with it.
-    match crate::sni_watcher::ensure_running() {
-        Ok(true) => {}
-        Ok(false) => eprintln!("nirubar: sni: another StatusNotifierWatcher is running; using it"),
+    // registers with it. Starting it waits for its name, which is a blocking
+    // wait: it must not hold the runtime's only thread.
+    match tokio::task::spawn_blocking(crate::sni_watcher::ensure_running).await {
+        Ok(Ok(true)) => {}
+        Ok(Ok(false)) => {
+            eprintln!("nirubar: sni: another StatusNotifierWatcher is running; using it")
+        }
+        Ok(Err(error)) => eprintln!("nirubar: sni watcher: {error}"),
         Err(error) => eprintln!("nirubar: sni watcher: {error}"),
     }
 
-    let runtime = match tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
     {
-        Ok(runtime) => runtime,
-        Err(error) => {
-            let _ = ready_tx.send(Err(format!("cannot start Tokio runtime: {error}")));
-            return;
-        }
-    };
-
-    runtime.block_on(async move {
         let client = match Client::new().await {
             Ok(client) => Arc::new(client),
             Err(error) => {
@@ -247,7 +240,7 @@ fn run(
                 }
             }
         }
-    });
+    }
 }
 
 async fn handle_commands(client: Arc<Client>, mut commands: mpsc::UnboundedReceiver<Command>) {

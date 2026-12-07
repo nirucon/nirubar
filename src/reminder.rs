@@ -152,10 +152,7 @@ pub fn send(notice: Notice, browser: Vec<String>, sound: bool) {
 }
 
 fn notify(notice: &Notice, browser: &[String], sound: bool) -> Result<(), String> {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|e| e.to_string())?;
+    let runtime = crate::rt::handle().ok_or("no D-Bus runtime")?;
     runtime.block_on(async {
         use futures_lite::StreamExt;
         let connection = tokio::time::timeout(Duration::from_secs(3), zbus::Connection::session())

@@ -64,10 +64,12 @@ if [ "$MODE" != baseline ]; then
   # The media and volume sources deliberately use background workers. The
   # previous one-thread assertion rejected every current build, not a resource
   # regression. Bound the two sources' process cadence and allow only the main
-  # thread, those two workers, and one optional tray/runtime worker.
+  # thread, those two workers, and the process's one D-Bus runtime: its
+  # driver thread and one short-lived blocking helper (the MPRIS position
+  # reader connects through it).
   [ "$player" -le 2 ] || { echo "FAIL: media follower repeatedly restarted" >&2; exit 1; }
   [ "$volume" -le 8 ] || { echo "FAIL: excessive volume probes" >&2; exit 1; }
-  [ "$threads" -le 4 ] || { echo "FAIL: unexpected thread growth" >&2; exit 1; }
+  [ "$threads" -le 5 ] || { echo "FAIL: unexpected thread growth" >&2; exit 1; }
   # At 100 ticks/second this permits up to 5% of a core during scrolling;
   # account for platforms with a different CLK_TCK.
   hz=$(getconf CLK_TCK)

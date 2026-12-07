@@ -98,14 +98,14 @@ fn reduce(value: &zbus::zvariant::Value<'_>) -> Prop {
 
 /// A system-bus connection kept between samples.
 pub struct Reader {
-    runtime: Option<tokio::runtime::Runtime>,
+    runtime: Option<&'static tokio::runtime::Handle>,
     connection: Option<zbus::Connection>,
     /// The service's signals, subscribed once per connection.
     signals: Option<zbus::MessageStream>,
 }
 
 /// The stream and the connection remove their match rule and close inside
-/// the runtime: dropped after it, zbus found no reactor and the thread
+/// the runtime: dropped outside it, zbus found no reactor and the thread
 /// panicked when a watcher stopped (a bar restart).
 impl Drop for Reader {
     fn drop(&mut self) {
@@ -120,10 +120,7 @@ impl Drop for Reader {
 impl Reader {
     pub fn new() -> Self {
         Self {
-            runtime: tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .ok(),
+            runtime: crate::rt::handle(),
             connection: None,
             signals: None,
         }

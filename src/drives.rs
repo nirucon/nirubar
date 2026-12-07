@@ -258,22 +258,28 @@ fn notify(summary: &str, body: &str) {
 }
 
 struct Bus {
-    runtime: tokio::runtime::Runtime,
-    connection: zbus::Connection,
+    runtime: &'static tokio::runtime::Handle,
+    connection: std::mem::ManuallyDrop<zbus::Connection>,
+}
+
+/// The connection closes inside the shared runtime.
+impl Drop for Bus {
+    fn drop(&mut self) {
+        let _inside = self.runtime.enter();
+        // SAFETY: dropped exactly once, here, and never used again.
+        unsafe { std::mem::ManuallyDrop::drop(&mut self.connection) };
+    }
 }
 
 impl Bus {
     fn connect() -> Result<Self, String> {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|e| e.to_string())?;
+        let runtime = crate::rt::handle().ok_or("no D-Bus runtime")?;
         let connection = runtime
             .block_on(zbus::Connection::system())
             .map_err(|e| format!("system bus: {e}"))?;
         Ok(Self {
             runtime,
-            connection,
+            connection: std::mem::ManuallyDrop::new(connection),
         })
     }
 

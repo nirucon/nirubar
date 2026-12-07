@@ -3233,6 +3233,37 @@ impl Module for Tasks {
     }
 }
 
+/// Modules that describe the screen their bar is on: the display module
+/// names it, the layout module shows its workspace's layout. A bar process
+/// with several windows keeps one of each per window; every other module is
+/// shared by all of them.
+pub fn per_screen(name: &str) -> bool {
+    matches!(name, "display" | "layout")
+}
+
+/// A module that describes one screen (see `per_screen`), or `None` for any
+/// other name.
+pub fn screen_module(
+    name: &str,
+    icons: status::Icons,
+    layout: Arc<Mutex<String>>,
+    screen: Screen,
+) -> Option<Box<dyn Module>> {
+    match name {
+        "display" => Some(Box::new(Display {
+            icons,
+            checked: None,
+            outputs: None,
+            screen,
+        })),
+        "layout" => Some(Box::new(LayoutMode {
+            icons,
+            value: layout,
+        })),
+        _ => None,
+    }
+}
+
 pub fn build(
     full: &config::Config,
     icons: status::Icons,
@@ -3256,18 +3287,13 @@ pub fn build(
                 crate::battery_history::start();
                 out.push(Box::new(Battery { icons, low: false }));
             }
-            "display" => out.push(Box::new(Display {
-                icons,
-                checked: None,
-                outputs: None,
-                screen: screen.clone(),
-            })),
+            "display" | "layout" => {
+                if let Some(module) = screen_module(name, icons, layout.clone(), screen.clone()) {
+                    out.push(module);
+                }
+            }
             "mode" => out.push(Box::new(WorkMode { icons })),
             "tasks" => out.push(Box::new(Tasks { active: 0 })),
-            "layout" => out.push(Box::new(LayoutMode {
-                icons,
-                value: layout.clone(),
-            })),
             "quicksettings" => out.push(Box::new(QuickSettings { icons })),
             "nirusec" => out.push(Box::new(Nirusec {
                 icons,

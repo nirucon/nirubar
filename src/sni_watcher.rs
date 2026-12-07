@@ -1,8 +1,8 @@
 //! `org.kde.StatusNotifierWatcher`, the registry tray items announce
 //! themselves to.
 //!
-//! The watcher runs on its own thread, Tokio runtime and D-Bus connection,
-//! apart from the host in `sni.rs` that talks to the items. Its method and
+//! The watcher runs as its own task on the bar's one Tokio runtime (`rt.rs`),
+//! with its own D-Bus connection, apart from the host in `sni.rs` that talks to the items. Its method and
 //! property handlers only touch an in-memory registry and never call an item,
 //! so an application that hangs or vanishes cannot stop it from answering.
 //! The only outgoing call is a name lookup at the bus daemon, bounded by a
@@ -13,6 +13,7 @@ use futures_lite::StreamExt;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::{mpsc as std_mpsc, Arc, Mutex, OnceLock};
+#[cfg(test)]
 use std::thread;
 use std::time::Duration;
 use zbus::fdo::{DBusProxy, RequestNameFlags, RequestNameReply};
@@ -487,10 +488,9 @@ pub fn ensure_running() -> Result<bool, String> {
     STARTED
         .get_or_init(|| {
             let (ready, wait) = std_mpsc::channel();
-            thread::Builder::new()
-                .name("nirubar-sniw".into())
-                .spawn(move || run(ready))
-                .map_err(|error| format!("cannot start the watcher thread: {error}"))?;
+            if !crate::rt::spawn(run(ready)) {
+                return Err("no D-Bus runtime".into());
+            }
             match wait.recv_timeout(START_TIMEOUT) {
                 Ok(result) => result,
                 Err(_) => Err("the watcher did not start in time".into()),
@@ -499,18 +499,8 @@ pub fn ensure_running() -> Result<bool, String> {
         .clone()
 }
 
-fn run(ready: std_mpsc::Sender<Result<bool, String>>) {
-    let runtime = match tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
+async fn run(ready: std_mpsc::Sender<Result<bool, String>>) {
     {
-        Ok(runtime) => runtime,
-        Err(error) => {
-            let _ = ready.send(Err(format!("cannot start Tokio runtime: {error}")));
-            return;
-        }
-    };
-    runtime.block_on(async move {
         let builder = match zbus::connection::Builder::session() {
             Ok(builder) => builder,
             Err(error) => {
@@ -528,7 +518,7 @@ fn run(ready: std_mpsc::Sender<Result<bool, String>>) {
                 let _ = ready.send(Err(format!("session bus unavailable: {error}")));
             }
         }
-    });
+    }
 }
 
 #[cfg(test)]
