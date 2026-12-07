@@ -1898,7 +1898,8 @@ impl Module for Media {
         // Including them (as the first version did) made every frame look like
         // a new track: the position reset to the start and the title froze.
         self.scroller.observe(&full);
-        let window = if !self.reduced_motion && self.scroller.needs_scroll(&full) {
+        let still = self.reduced_motion || status::frugal_on();
+        let window = if !still && self.scroller.needs_scroll(&full) {
             self.scroller.frame(&full)
         } else {
             full.clone()
@@ -1908,7 +1909,7 @@ impl Module for Media {
     fn scrolling(&self) -> bool {
         // Playback position is sampled once/second. Only moving text needs
         // the animation cadence; reduced motion keeps it still.
-        !self.reduced_motion && self.scroller.moving()
+        !self.reduced_motion && !status::frugal_on() && self.scroller.moving()
     }
     fn progress(&self) -> Option<f32> {
         self.progress

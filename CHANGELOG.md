@@ -2,6 +2,13 @@
 
 Earlier releases are described in their release notes and commit messages.
 
+## Unreleased (p4-session)
+
+- **Frugal mode.** When NIRUWM 0.40 (and later) sets the root property
+  `_NIRUX_FRUGAL` to "1" (on battery, `[battery] frugal`), the media title
+  stops scrolling, as with reduced motion. The bar reads the property with
+  the other root properties it already watches. Without it nothing changes.
+
 ## 0.36.0
 
 - Built on NIRUKIT's theme and text layers (roadmap phase 2, step 7). The

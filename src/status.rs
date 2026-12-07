@@ -1431,6 +1431,14 @@ pub fn studio_on() -> bool {
     STUDIO.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// Frugal mode is on (`_NIRUX_FRUGAL` on the root is "1"): NIRUWM's session
+/// daemon sets it on battery. The scrolling media title then keeps still.
+pub static FRUGAL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn frugal_on() -> bool {
+    FRUGAL.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// The text of the `_NIRUWM_STUDIO` root property.
 pub fn parse_studio(value: &[u8]) -> bool {
     String::from_utf8_lossy(value).trim() == "on"
