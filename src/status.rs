@@ -1439,6 +1439,39 @@ pub fn frugal_on() -> bool {
     FRUGAL.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// NIRUWM's binding mode (`_NIRUWM_MODE` on the root, NIRUWM 0.41): empty
+/// for the normal keys, else the mode (`resize`) or the key it waits for
+/// (`chord`, `mark set`). The `layout` module shows it.
+pub static BINDING_MODE: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+pub fn binding_mode() -> String {
+    BINDING_MODE.lock().map(|m| m.clone()).unwrap_or_default()
+}
+
+/// The root window's name (`xsetroot -name`), for the `rootname` module.
+pub static ROOT_NAME: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+pub fn root_name() -> String {
+    ROOT_NAME.lock().map(|m| m.clone()).unwrap_or_default()
+}
+
+/// A window name as `xsetroot -name` (Latin-1 `STRING`) or a UTF-8 writer
+/// leaves it: one line, without control characters.
+pub fn decode_root_name(value: &[u8]) -> String {
+    let text = match std::str::from_utf8(value) {
+        Ok(text) => text.to_string(),
+        Err(_) => value.iter().map(|b| char::from(*b)).collect(),
+    };
+    text.lines()
+        .next()
+        .unwrap_or("")
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
 /// The text of the `_NIRUWM_STUDIO` root property.
 pub fn parse_studio(value: &[u8]) -> bool {
     String::from_utf8_lossy(value).trim() == "on"
@@ -1627,6 +1660,17 @@ fn wifi_signal(iface: &str) -> Option<u8> {
 #[cfg(test)]
 mod detail_tests {
     use super::*;
+
+    #[test]
+    fn the_root_name_is_one_clean_line_in_utf8_or_latin1() {
+        assert_eq!(decode_root_name(b"CPU 3% | 21:04"), "CPU 3% | 21:04");
+        assert_eq!(decode_root_name("Umeå 2°C".as_bytes()), "Umeå 2°C");
+        // xsetroot -name writes Latin-1.
+        assert_eq!(decode_root_name(b"Ume\xe5"), "Umeå");
+        assert_eq!(decode_root_name(b"first\nsecond"), "first");
+        assert_eq!(decode_root_name(b"\x1b[1mbold\x07 "), "[1mbold");
+        assert_eq!(decode_root_name(b""), "");
+    }
 
     #[test]
     fn presenting_is_a_cardinal_one() {

@@ -590,7 +590,13 @@ impl Module for LayoutMode {
         if current.is_empty() {
             return String::new();
         }
-        format!("{} {}", self.icons.layout, current)
+        // A binding mode (NIRUWM 0.41) changes what the keys do: say so.
+        let mode = status::binding_mode();
+        if mode.is_empty() {
+            format!("{} {}", self.icons.layout, current)
+        } else {
+            format!("{} {} [{}]", self.icons.layout, current, mode)
+        }
     }
     fn popup(&mut self) -> Option<(String, Vec<String>)> {
         let current = self.current();
@@ -841,6 +847,33 @@ impl Module for Tailscale {
             "tailscale",
             Some(("nirulauncher".into(), vec!["--tailscale".into()])),
         ))
+    }
+}
+
+/// The root window's name, as a status script sets it with `xsetroot -name`
+/// (dwm style). Off by default: add `rootname` to `[bar] modules`. Read when
+/// the root changes, never polled.
+pub struct RootName;
+
+/// The longest root name shown, in characters.
+const ROOT_NAME_MAX: usize = 120;
+
+impl Module for RootName {
+    fn name(&self) -> &'static str {
+        "rootname"
+    }
+    fn side(&self) -> Side {
+        Side::Right
+    }
+    fn render(&mut self) -> String {
+        let name = status::root_name();
+        if name.chars().count() > ROOT_NAME_MAX {
+            let mut cut: String = name.chars().take(ROOT_NAME_MAX - 1).collect();
+            cut.push('…');
+            cut
+        } else {
+            name
+        }
     }
 }
 
@@ -3294,6 +3327,7 @@ pub fn build(
                 }
             }
             "mode" => out.push(Box::new(WorkMode { icons })),
+            "rootname" => out.push(Box::new(RootName)),
             "tasks" => out.push(Box::new(Tasks { active: 0 })),
             "quicksettings" => out.push(Box::new(QuickSettings { icons })),
             "nirusec" => out.push(Box::new(Nirusec {

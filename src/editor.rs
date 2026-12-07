@@ -57,6 +57,10 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("headset", "Battery of connected Bluetooth devices"),
     ("pulse", "CPU and memory"),
     ("uptime", "Time since start"),
+    (
+        "rootname",
+        "The root window name a status script sets (xsetroot -name)",
+    ),
     ("sun", "Sunrise and sunset"),
     ("weather", "Weather with a rain timeline"),
     ("quicksettings", "Quick Settings"),

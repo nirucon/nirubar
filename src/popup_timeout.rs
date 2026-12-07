@@ -65,6 +65,7 @@ const MODULES: &[&str] = &[
     "notifications",
     "dnd",
     "sun",
+    "rootname",
 ];
 
 /// The longest timeout an override may ask for (one day).

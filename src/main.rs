@@ -425,6 +425,7 @@ fn module_priority(name: &str) -> i32 {
         "weather" => 50,
         "sun" => 45,
         "pulse" => 40,
+        "rootname" => 35,
         "uptime" => 30,
         _ => 10,
     }
@@ -741,6 +742,7 @@ impl Bar {
             "_NIRUWM_SCRATCHPADS",
             "_NIRUWM_URGENT",
             "_NIRUWM_LAYOUT",
+            "_NIRUWM_MODE",
             "_NIRUWM_STUDIO",
             "_NIRUWM_PRESENTING",
             "_NIRUX_FRUGAL",
@@ -1466,6 +1468,38 @@ impl Bar {
             .and_then(|r| r.reply().ok())
             .is_some_and(|r| r.value == b"1");
         status::FRUGAL.store(frugal, std::sync::atomic::Ordering::Relaxed);
+        // NIRUWM 0.41's binding mode, shown beside the layout.
+        let mode = self
+            .c
+            .get_property(
+                false,
+                self.root,
+                self.atom("_NIRUWM_MODE"),
+                AtomEnum::ANY,
+                0,
+                16,
+            )
+            .ok()
+            .and_then(|r| r.reply().ok())
+            .map(|r| String::from_utf8_lossy(&r.value).trim().to_string())
+            .unwrap_or_default();
+        if let Ok(mut value) = status::BINDING_MODE.lock() {
+            *value = mode;
+        }
+        // The root name (`xsetroot -name`), read only for the module that
+        // shows it.
+        if self.cfg.bar.modules.iter().any(|m| m == "rootname") {
+            let name = self
+                .c
+                .get_property(false, self.root, AtomEnum::WM_NAME, AtomEnum::ANY, 0, 256)
+                .ok()
+                .and_then(|r| r.reply().ok())
+                .map(|r| status::decode_root_name(&r.value))
+                .unwrap_or_default();
+            if let Ok(mut value) = status::ROOT_NAME.lock() {
+                *value = name;
+            }
+        }
         // `niructl present on`: one small property read per root change.
         let presenting = self
             .c
