@@ -20,7 +20,7 @@ fail() {
   exit 1
 }
 D=${XVFB_DISPLAY:-:$((70 + $$ % 20))}
-Xvfb "$D" -screen 0 2400x900x24 -nolisten tcp >/dev/null 2>&1 &
+Xvfb "$D" -screen 0 2400x900x24 -nolisten tcp -noreset >/dev/null 2>&1 &
 PIDS="$PIDS $!"
 export DISPLAY=$D
 mkdir -p "$T/bin" "$T/config/niruwm"

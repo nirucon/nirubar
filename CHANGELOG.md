@@ -28,6 +28,14 @@ Earlier releases are described in their release notes and commit messages.
   `_NIRUX_FRUGAL` to "1" (on battery, `[battery] frugal`), the media title
   stops scrolling, as with reduced motion. The bar reads the property with
   the other root properties it already watches. Without it nothing changes.
+- Fix: a bar process that starts while another bar already reads PipeWire
+  (a restarted bar, or one bar per monitor under an older NIRUWM) shows
+  volume and microphone at once instead of only after the next audio
+  change. The snapshot it read while joining was dropped because its
+  modules did not exist yet. With `--all-monitors` every window of the
+  process shares that one snapshot.
+- Tests: the smoke scripts and CI start Xvfb with `-noreset`, so a poll
+  that disconnects during the bar's handshake no longer resets the server.
 
 ## 0.36.0
 

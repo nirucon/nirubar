@@ -891,6 +891,9 @@ pub struct Hub {
 /// Whether this process follows another bar's hub. Set by `crate::share`.
 static FOLLOWING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static HUB: Mutex<std::sync::Weak<Hub>> = Mutex::new(std::sync::Weak::new());
+/// A snapshot the leader published before this bar's modules made the hub
+/// (the follower reads the property while it joins the election).
+static PENDING: Mutex<Option<Snapshot>> = Mutex::new(None);
 
 impl Hub {
     /// The shared hub, started on first use. Modules keep it alive; when the
@@ -906,6 +909,10 @@ impl Hub {
         } else {
             Worker::start(state.clone())
         };
+        let pending = PENDING.lock().ok().and_then(|mut p| p.take());
+        if let (None, Some(snapshot)) = (&worker, pending) {
+            publish(&state, snapshot);
+        }
         let hub = Arc::new(Hub {
             state,
             worker: Mutex::new(worker),
@@ -938,6 +945,9 @@ impl Hub {
     /// This bar leads (or there is nobody to follow): run the worker.
     pub fn lead() {
         FOLLOWING.store(false, std::sync::atomic::Ordering::Release);
+        if let Ok(mut pending) = PENDING.lock() {
+            pending.take();
+        }
         if let Some(hub) = Self::current() {
             if let Ok(mut worker) = hub.worker.lock() {
                 if worker.is_none() {
@@ -948,9 +958,13 @@ impl Hub {
     }
 
     /// A snapshot the leading bar published.
+    /// Kept until the hub exists when it comes first, so a bar that joins
+    /// after the leader's last publish does not wait for the next change.
     pub fn receive(snapshot: Snapshot) {
         if let Some(hub) = Self::current() {
             publish(&hub.state, snapshot);
+        } else if let Ok(mut pending) = PENDING.lock() {
+            *pending = Some(snapshot);
         }
     }
 }
