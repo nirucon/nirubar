@@ -20,7 +20,7 @@ trap cleanup EXIT INT TERM
 Xvfb "$DISPLAY" -screen 0 800x32x24 -nolisten tcp -noreset >"$T/xvfb.log" 2>&1 &
 XVFB=$!
 i=0
-while [ ! -S /tmp/.X11-unix/X93 ]; do
+while [ ! -S "/tmp/.X11-unix/X${DISPLAY#:}" ]; do
   i=$((i + 1)); [ "$i" -gt 100 ] && { cat "$T/xvfb.log"; exit 1; }
   sleep 0.05
 done

@@ -36,6 +36,9 @@ Earlier releases are described in their release notes and commit messages.
   process shares that one snapshot.
 - Tests: the smoke scripts and CI start Xvfb with `-noreset`, so a poll
   that disconnects during the bar's handshake no longer resets the server.
+  CI also runs `tests/all-monitors.sh` and the new
+  `tests/all-monitors-follow.sh` (an `--all-monitors` bar that joins after
+  the leader published shows its volume and microphone at once).
 
 ## 0.36.0
 
