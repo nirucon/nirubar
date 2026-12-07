@@ -2,7 +2,7 @@
 
 Earlier releases are described in their release notes and commit messages.
 
-## Unreleased (p4-bar)
+## 0.37.0 (2026-12-07)
 
 - One process for every monitor: `nirubar --all-monitors [--position
   top|bottom]` opens one bar window per monitor with one set of data
@@ -24,6 +24,10 @@ Earlier releases are described in their release notes and commit messages.
   before, one after): RSS 17.7 -> 8.6 MB, threads 17 -> 8, wakeups
   7.3 -> 3.7 per second, CPU 0.05 -> 0.02 s. Same look: the golden images
   on one and two monitors in three themes are identical.
+- **Frugal mode.** When NIRUWM 0.40 (and later) sets the root property
+  `_NIRUX_FRUGAL` to "1" (on battery, `[battery] frugal`), the media title
+  stops scrolling, as with reduced motion. The bar reads the property with
+  the other root properties it already watches. Without it nothing changes.
 
 ## 0.36.0
 

@@ -743,6 +743,7 @@ impl Bar {
             "_NIRUWM_LAYOUT",
             "_NIRUWM_STUDIO",
             "_NIRUWM_PRESENTING",
+            "_NIRUX_FRUGAL",
             "_NIRUWM_COMMAND",
             "_NIRUBAR_SELECTION",
             "_NIRUBAR_SELECTION_ALL",
@@ -1450,6 +1451,21 @@ impl Bar {
             .and_then(|r| r.reply().ok())
             .is_some_and(|r| status::parse_studio(&r.value));
         status::STUDIO.store(studio, std::sync::atomic::Ordering::Relaxed);
+        // NIRUWM 0.40's frugal mode on battery: no title scroll.
+        let frugal = self
+            .c
+            .get_property(
+                false,
+                self.root,
+                self.atom("_NIRUX_FRUGAL"),
+                AtomEnum::ANY,
+                0,
+                1,
+            )
+            .ok()
+            .and_then(|r| r.reply().ok())
+            .is_some_and(|r| r.value == b"1");
+        status::FRUGAL.store(frugal, std::sync::atomic::Ordering::Relaxed);
         // `niructl present on`: one small property read per root change.
         let presenting = self
             .c
