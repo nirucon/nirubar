@@ -3841,6 +3841,7 @@ fn open_window(
         atoms["UTF8_STRING"],
         b"NIRUBAR",
     )?;
+    set_wm_class(c, win)?;
     // The bar itself paints opaque pixels; transparency comes from the
     // compositor reading this property. Absent means fully opaque.
     if let Some(opacity) = cfg.bar.effective_opacity() {
@@ -3864,6 +3865,22 @@ fn open_window(
     )?;
     Ok(win)
 }
+
+/// `WM_CLASS` "nirubar", "Nirubar": window rules, compositors and tools such
+/// as `xprop` can tell the bar's windows apart.
+pub(crate) fn set_wm_class(c: &RustConnection, win: Window) -> Result<()> {
+    c.change_property8(
+        PropMode::REPLACE,
+        win,
+        AtomEnum::WM_CLASS,
+        AtomEnum::STRING,
+        WM_CLASS,
+    )?;
+    Ok(())
+}
+
+/// Instance and class, each NUL-terminated (ICCCM 4.1.2.5).
+pub(crate) const WM_CLASS: &[u8] = b"nirubar\0Nirubar\0";
 
 /// A window's own instances of the per-screen modules in `modules`.
 fn screen_modules(

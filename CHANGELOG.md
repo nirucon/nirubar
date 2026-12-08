@@ -2,6 +2,13 @@
 
 Earlier releases are described in their release notes and commit messages.
 
+## 0.39.2 (unreleased)
+
+### Fixed
+
+- The bar and its panels set `WM_CLASS` ("nirubar", "Nirubar"), so window
+  rules, compositor rules and tools such as `xprop` can match them.
+
 ## 0.39.1 (2026-12-08)
 
 ### Fixed

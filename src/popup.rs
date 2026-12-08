@@ -224,6 +224,7 @@ impl Popup {
                         | EventMask::LEAVE_WINDOW,
                 ),
         )?;
+        crate::set_wm_class(c, win)?;
         c.create_gc(gc, win, &CreateGCAux::new())?;
         // Grab the keyboard so Escape reaches the panel. The grab is released
         // when the window is destroyed.

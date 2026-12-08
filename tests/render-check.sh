@@ -41,6 +41,8 @@ echo "--- bar window props ---"
 BID=$(xwininfo -root -tree | awk '/NIRUBAR/{print $1; exit}')
 [ -n "$BID" ] || { echo "FAIL no NIRUBAR window"; exit 1; }
 xprop -id "$BID" _NET_WM_WINDOW_TYPE _NET_WM_STRUT _NET_WM_STRUT_PARTIAL | sed 's/^/  /'
+xprop -id "$BID" WM_CLASS | grep -q 'WM_CLASS(STRING) = "nirubar", "Nirubar"' ||
+  { echo "FAIL the bar window has no WM_CLASS nirubar/Nirubar"; xprop -id "$BID" WM_CLASS; exit 1; }
 
 # Pixel proof: with 9 muted+1 active tags and a clock, the bar must contain
 # more than one distinct colour and non-background pixels in the right region.
