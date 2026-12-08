@@ -72,7 +72,23 @@ pub(crate) fn fit(left: i16, right: i16, gap: i16, overflow_width: i16, items: &
             .expect("visible is not empty");
         hidden.push(visible.remove(drop));
     }
+    // Dropping a wide item can free more room than the narrow ones dropped
+    // before it took: give that room back, highest priority first, so one
+    // long text never leaves a gap with several modules behind the overflow.
+    let mut by_priority = hidden.clone();
+    by_priority.sort_by_key(|slot| (std::cmp::Reverse(items[*slot].priority), *slot));
+    for slot in by_priority {
+        let used: i16 = visible.iter().map(|v| cost(items[*v].width)).sum();
+        let rest = hidden.len() > 1;
+        let need = used + cost(items[slot].width) + if rest { reserve } else { 0 };
+        if need <= available {
+            hidden.retain(|h| *h != slot);
+            let at = visible.partition_point(|v| *v < slot);
+            visible.insert(at, slot);
+        }
+    }
     hidden.sort_unstable();
+    let reserve = if hidden.is_empty() { 0 } else { reserve };
     let modules_right = right - reserve;
     let visible = place(&visible, items, modules_right, gap);
     let overflow = if hidden.is_empty() {
@@ -85,6 +101,29 @@ pub(crate) fn fit(left: i16, right: i16, gap: i16, overflow_width: i16, items: &
         hidden,
         overflow,
     }
+}
+
+/// The widest one module may be on a bar whose module area is `available`
+/// wide: a third of it, but never less than `floor` (a few characters).
+pub(crate) fn item_cap(available: i16, floor: i16) -> i16 {
+    (available.max(0) / 3).max(floor)
+}
+
+/// `text` cut to at most `cap` wide, ending in an ellipsis when it was cut.
+/// `measure` is the renderer's width, so icons count as they are drawn.
+pub(crate) fn clip(text: &str, cap: i16, measure: impl Fn(&str) -> i16) -> String {
+    if measure(text) <= cap {
+        return text.to_string();
+    }
+    let mut chars: Vec<char> = text.chars().collect();
+    while !chars.is_empty() {
+        chars.pop();
+        let candidate = format!("{}…", chars.iter().collect::<String>().trim_end());
+        if measure(&candidate) <= cap {
+            return candidate;
+        }
+    }
+    String::from("…")
 }
 
 fn place(slots: &[usize], items: &[Item], right: i16, gap: i16) -> Vec<Placement> {
@@ -227,5 +266,92 @@ mod tests {
         let visible: Vec<usize> = fit.visible.iter().map(|p| p.index).collect();
         assert!(visible.contains(&6), "clock index 6 must be placed");
         assert_eq!(fit.visible.len(), 4);
+    }
+
+    /// niruxwork 2026-12-08: in frugal mode a long media title was drawn
+    /// whole. Before it was dropped, every lower-priority module went
+    /// first, and none came back: "+7" beside ~900 px of empty bar.
+    fn crowded() -> Vec<Item> {
+        let mut items: Vec<Item> = [
+            (30, 75),
+            (60, 72),
+            (80, 80),
+            (80, 82),
+            (30, 84),
+            (80, 90),
+            (110, 76),
+            (30, 73),
+            (170, 100),
+        ]
+        .iter()
+        .enumerate()
+        .map(|(i, (width, priority))| Item {
+            index: i,
+            width: *width,
+            priority: *priority,
+        })
+        .collect();
+        // The long media title and the small low-priority modules.
+        items.push(Item {
+            index: 20,
+            width: 1100,
+            priority: 70,
+        });
+        for (i, (width, priority)) in [(60, 55), (50, 50), (50, 10), (30, 10), (30, 10), (40, 60)]
+            .iter()
+            .enumerate()
+        {
+            items.push(Item {
+                index: 30 + i,
+                width: *width,
+                priority: *priority,
+            });
+        }
+        items
+    }
+
+    #[test]
+    fn one_wide_item_does_not_evict_the_narrow_ones_for_good() {
+        let fit = fit(300, 1910, 4, 27, &crowded());
+        let hidden: Vec<usize> = fit.hidden.clone();
+        assert_eq!(hidden.len(), 1, "only the wide title is hidden: {hidden:?}");
+        let visible: Vec<usize> = fit.visible.iter().map(|p| p.index).collect();
+        assert!(!visible.contains(&20));
+        for index in 30..36 {
+            assert!(visible.contains(&index), "module {index} came back");
+        }
+        // Order and hit boxes stay sane.
+        let mut previous_end = 300;
+        for placement in &fit.visible {
+            assert!(placement.x >= previous_end);
+            previous_end = placement.x + placement.width;
+        }
+        let (x, _) = fit.overflow.expect("the title is still reachable");
+        assert!(x >= previous_end);
+    }
+
+    #[test]
+    fn a_capped_wide_item_fits_with_everything_else() {
+        let cap = super::item_cap(1910 - 300, 90);
+        let items: Vec<Item> = crowded()
+            .into_iter()
+            .map(|item| Item {
+                width: item.width.min(cap),
+                ..item
+            })
+            .collect();
+        let fit = fit(300, 1910, 4, 27, &items);
+        assert!(fit.hidden.is_empty(), "{:?}", fit.hidden);
+        assert!(fit.overflow.is_none());
+    }
+
+    #[test]
+    fn clip_adds_an_ellipsis_within_the_cap() {
+        let measure = |s: &str| s.chars().count() as i16 * 10;
+        assert_eq!(super::clip("short", 100, measure), "short");
+        let cut = super::clip("Riks - Morgongänget: Centern rasar", 100, measure);
+        assert!(measure(&cut) <= 100, "{cut}");
+        assert!(cut.ends_with('…'));
+        assert_eq!(super::clip("abc", 0, measure), "…");
     }
 }

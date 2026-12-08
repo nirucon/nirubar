@@ -2212,6 +2212,20 @@ impl Media {
     }
 }
 
+/// The part of the track line the bar shows now. Kept still (reduced
+/// motion, frugal mode on battery), a long line is cut to `media_width` with
+/// an ellipsis: drawn whole, it crowded other modules off the bar.
+fn media_window(scroller: &crate::scroll::Scroller, m: &av::Media, still: bool) -> String {
+    let full = m.line(usize::MAX);
+    if !scroller.needs_scroll(&full) {
+        full
+    } else if still {
+        m.line(scroller.visible())
+    } else {
+        scroller.frame(&full)
+    }
+}
+
 impl Module for Media {
     fn name(&self) -> &'static str {
         "media"
@@ -2242,12 +2256,7 @@ impl Module for Media {
         // a new track: the position reset to the start and the title froze.
         self.scroller.observe(&full);
         let still = self.reduced_motion || status::frugal_on();
-        let window = if !still && self.scroller.needs_scroll(&full) {
-            self.scroller.frame(&full)
-        } else {
-            full.clone()
-        };
-        format!("{} {window}", self.music)
+        format!("{} {}", self.music, media_window(&self.scroller, &m, still))
     }
     fn scrolling(&self) -> bool {
         // Playback position is sampled once/second. Only moving text needs
@@ -4321,6 +4330,28 @@ mod tests {
         assert_eq!(mods.len(), 2);
         assert_eq!(mods[0].name(), "clock");
         assert_eq!(mods[1].name(), "battery");
+    }
+
+    #[test]
+    fn a_still_media_title_is_cut_to_media_width() {
+        // niruxwork 2026-12-08: on battery (frugal) the whole title was drawn.
+        let track = av::Media {
+            artist: "Riks".into(),
+            title: "Morgongänget: Centern rasar i ny mätning".into(),
+            playing: true,
+            position: None,
+        };
+        let mut scroller = crate::scroll::Scroller::new(32);
+        scroller.observe(&track.line(usize::MAX));
+        let still = media_window(&scroller, &track, true);
+        assert_eq!(still.chars().count(), 32, "{still}");
+        assert!(still.ends_with('…'));
+        assert!(media_window(&scroller, &track, false).chars().count() <= 32);
+        let short = av::Media {
+            title: "Short".into(),
+            ..track
+        };
+        assert_eq!(media_window(&scroller, &short, true), "Riks - Short");
     }
 
     #[test]

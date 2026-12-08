@@ -76,6 +76,11 @@ impl Scroller {
         }
     }
 
+    /// Characters shown in the window.
+    pub fn visible(&self) -> usize {
+        self.visible
+    }
+
     /// Whether this text needs scrolling at all.
     pub fn needs_scroll(&self, text: &str) -> bool {
         text.chars().count() > self.visible

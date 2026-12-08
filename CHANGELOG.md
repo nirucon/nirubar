@@ -2,6 +2,24 @@
 
 Earlier releases are described in their release notes and commit messages.
 
+## 0.39.1 (unreleased)
+
+### Fixed
+
+- On battery (frugal mode) or with reduced motion, a long media title was
+  drawn whole instead of being cut to `media_width`. Before the bar dropped
+  it, it pushed every lower-priority module behind the overflow indicator,
+  and they did not come back: on a 1920 px laptop the bar showed "+7" beside
+  a wide empty gap (seen after a Teams meeting in Helium, when a radio
+  stream's title came back). The still title now ends in an ellipsis.
+- Fitting the right side gives freed room back: when a wide module has to
+  go, the smaller modules dropped before it return if they fit. No single
+  module may take more than a third of the module area; a longer text is cut
+  with an ellipsis.
+- Presenting turned on or off now renders every module and fits the bar
+  again at once, instead of reusing the hidden modules' empty text until the
+  next full render (up to a minute on an idle bar).
+
 ## 0.39.0 (2026-12-08)
 
 ### Added

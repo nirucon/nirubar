@@ -1571,6 +1571,11 @@ impl Bar {
             .is_some_and(|r| status::parse_presenting(&r.value));
         if presenting != self.presenting {
             self.presenting = presenting;
+            // Every module hidden or shown again renders now, on every
+            // window, and the layout is fitted afresh: an idle bar would
+            // otherwise reuse the empty strings until its next full render.
+            self.invalidate_all(false);
+            self.next_full = std::time::Instant::now();
             // A panel left open on a module that is now hidden would keep
             // showing exactly what presenting is meant to hide.
             if presenting {
@@ -1965,6 +1970,15 @@ impl Bar {
             }
         }
         let gap = self.renderer.advance * MODULE_PAD;
+        // No single module may take more than a share of the bar: a text
+        // that long is cut with an ellipsis instead of pushing many others
+        // behind the overflow indicator.
+        let cap = layout::item_cap(right_edge - workspace_width, self.renderer.advance * 12);
+        for (_, text) in texts.iter_mut() {
+            if self.renderer.width(text) > cap {
+                *text = layout::clip(text, cap, |s| self.renderer.width(s));
+            }
+        }
         let mut items: Vec<layout::Item> = texts
             .iter()
             .map(|(index, text)| layout::Item {
