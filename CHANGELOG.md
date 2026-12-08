@@ -2,7 +2,7 @@
 
 Earlier releases are described in their release notes and commit messages.
 
-## 0.39.1 (unreleased)
+## 0.39.1 (2026-12-08)
 
 ### Fixed
 
