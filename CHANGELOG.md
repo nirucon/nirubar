@@ -2,6 +2,17 @@
 
 Earlier releases are described in their release notes and commit messages.
 
+## Unreleased (b-ipc): 0.38.1
+
+Internal cleanup, no change in behaviour. Needs nirux-ipc 0.3.0.
+
+- The device event socket comes from `nirux_ipc::uevent` instead of a
+  copied file.
+- The shared root properties the bar reads (`_NIRUWM_MODE`, `_NIRUX_FRUGAL`,
+  `_NIRUWM_STUDIO`, `_NIRUWM_PRESENTING`, `_NIRUWM_MONITORS`,
+  `_NIRU_CONFIG_SERIAL`, `_NIRUWM_COMMAND`) are named by the nirux-ipc
+  registry; the names and formats are unchanged.
+
 ## 0.38.0 (2026-12-07)
 
 Works with NIRUWM 0.40.0 and later; nothing has to ship together. The

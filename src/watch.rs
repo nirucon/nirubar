@@ -9,7 +9,7 @@
 //!   parent until it appears);
 //! - device events: uevents (battery and charger, backlight, radio
 //!   switches), filtered by subsystem in the kernel where udev runs (see
-//!   [`crate::uevent`]);
+//!   [`nirux_ipc::uevent`]);
 //! - network changes: rtnetlink link, address and route notifications.
 //!
 //! Each source is optional: without it (an old kernel, a sandbox) the
@@ -130,7 +130,7 @@ impl Watcher {
         let uevent = if subsystems.is_empty() {
             None
         } else {
-            crate::uevent::UeventSocket::open(&subsystems).map(OwnedFd::from)
+            nirux_ipc::uevent::UeventSocket::open(&subsystems).map(OwnedFd::from)
         };
         let route = if network {
             netlink(
@@ -204,7 +204,7 @@ impl Watcher {
         if let (true, Some(fd)) = (readable[1], &self.uevent) {
             let subsystems = &self.subsystems;
             drain(fd.as_raw_fd(), |datagram| {
-                let datagram = crate::uevent::properties(datagram);
+                let datagram = nirux_ipc::uevent::properties(datagram);
                 if uevent_subsystem(datagram).is_some_and(|s| subsystems.contains(&s)) {
                     changed = true;
                 }

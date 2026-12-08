@@ -1,6 +1,6 @@
 [package]
 name = "nirubar"
-version = "0.38.0"
+version = "0.38.1"
 edition = "2021"
 rust-version = "1.85"
 license = "MIT"
@@ -17,6 +17,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 serde_json = "1"
 nirukit = { git = "https://github.com/nirucon/nirukit", tag = "v0.5.0" }
 libc = "0.2"
+nirux-ipc = { git = "https://github.com/nirucon/nirux-ipc", tag = "v0.3.0", features = ["uevent"] }
 png = "0.17"
 system-tray = "0.8.9"
 tokio = { version = "1", features = ["rt", "sync", "time", "macros"] }

@@ -49,7 +49,6 @@ mod tailscale;
 mod timer;
 mod tray;
 mod tz;
-mod uevent;
 mod updates;
 mod watch;
 mod weather;
@@ -788,20 +787,20 @@ impl Bar {
             "_NET_WM_DESKTOP",
             "_NET_ACTIVE_WINDOW",
             "_NET_DESKTOP_NAMES",
-            "_NIRUWM_MONITORS",
+            nirux_ipc::prop::MONITORS.name,
             "_NIRUWM_SCRATCHPADS",
             "_NIRUWM_URGENT",
             "_NIRUWM_LAYOUT",
-            "_NIRUWM_MODE",
-            "_NIRUWM_STUDIO",
-            "_NIRUWM_PRESENTING",
-            "_NIRUX_FRUGAL",
-            "_NIRUWM_COMMAND",
+            nirux_ipc::prop::WM_MODE.name,
+            nirux_ipc::prop::STUDIO.name,
+            nirux_ipc::prop::PRESENTING.name,
+            nirux_ipc::prop::FRUGAL.name,
+            nirux_ipc::prop::WM_COMMAND.name,
             "_NIRUBAR_SELECTION",
             "_NIRUBAR_SELECTION_ALL",
             "_NIRUBAR_REDRAW",
-            "_NIRU_CONFIG_SERIAL",
-            "_NIRUWM_COMMAND",
+            nirux_ipc::prop::CONFIG_SERIAL.name,
+            nirux_ipc::prop::WM_COMMAND.name,
             "_NIRU_TRAY_ACTIVATE",
         ] {
             atoms.insert(n, c.intern_atom(false, n.as_bytes())?.reply()?.atom);
@@ -1500,7 +1499,7 @@ impl Bar {
             .get_property(
                 false,
                 self.root,
-                self.atom("_NIRUWM_STUDIO"),
+                self.atom(nirux_ipc::prop::STUDIO.name),
                 AtomEnum::ANY,
                 0,
                 4,
@@ -1515,7 +1514,7 @@ impl Bar {
             .get_property(
                 false,
                 self.root,
-                self.atom("_NIRUX_FRUGAL"),
+                self.atom(nirux_ipc::prop::FRUGAL.name),
                 AtomEnum::ANY,
                 0,
                 1,
@@ -1530,7 +1529,7 @@ impl Bar {
             .get_property(
                 false,
                 self.root,
-                self.atom("_NIRUWM_MODE"),
+                self.atom(nirux_ipc::prop::WM_MODE.name),
                 AtomEnum::ANY,
                 0,
                 16,
@@ -1562,7 +1561,7 @@ impl Bar {
             .get_property(
                 false,
                 self.root,
-                self.atom("_NIRUWM_PRESENTING"),
+                self.atom(nirux_ipc::prop::PRESENTING.name),
                 AtomEnum::CARDINAL,
                 0,
                 1,
@@ -1608,7 +1607,7 @@ impl Bar {
             .get_property(
                 false,
                 self.root,
-                self.atom("_NIRUWM_MONITORS"),
+                self.atom(nirux_ipc::prop::MONITORS.name),
                 self.atom("UTF8_STRING"),
                 0,
                 4096,
@@ -2740,7 +2739,7 @@ impl Bar {
                 ClientMessageEvent::new(
                     32,
                     self.root,
-                    self.atom("_NIRUWM_COMMAND"),
+                    self.atom(nirux_ipc::prop::WM_COMMAND.name),
                     [15, u32::from(slot), 0, 0, 0],
                 ),
             )?;
@@ -3041,7 +3040,7 @@ impl Bar {
         let global = self.workspaces.offset + tag;
         let atom = if self.monitor_managed {
             // Monitor-targeted command; the WM resolves the global desktop.
-            self.atom("_NIRUWM_COMMAND")
+            self.atom(nirux_ipc::prop::WM_COMMAND.name)
         } else {
             self.atom("_NET_CURRENT_DESKTOP")
         };
@@ -3328,7 +3327,9 @@ impl Bar {
             return self.handle_event(event);
         }
         match &event {
-            Event::PropertyNotify(e) if e.atom == self.atom("_NIRU_CONFIG_SERIAL") => {
+            Event::PropertyNotify(e)
+                if e.atom == self.atom(nirux_ipc::prop::CONFIG_SERIAL.name) =>
+            {
                 self.handle_event(event)
             }
             Event::PropertyNotify(e)
@@ -3336,7 +3337,7 @@ impl Bar {
             {
                 // The window manager publishes the monitors with their
                 // workspaces: a new or moved screen shows up here first.
-                if e.window == self.root && e.atom == self.atom("_NIRUWM_MONITORS") {
+                if e.window == self.root && e.atom == self.atom(nirux_ipc::prop::MONITORS.name) {
                     self.follow_monitors()?;
                 }
                 self.invalidate_all(true);
@@ -3500,7 +3501,9 @@ impl Bar {
             // A reload must not depend on where the command came from: the
             // window manager bumps the serial, `niructl` may deliver it
             // directly to the root, and a bar on its own must obey both.
-            Event::PropertyNotify(e) if e.atom == self.atom("_NIRU_CONFIG_SERIAL") => {
+            Event::PropertyNotify(e)
+                if e.atom == self.atom(nirux_ipc::prop::CONFIG_SERIAL.name) =>
+            {
                 match self.reload() {
                     Ok(()) => eprintln!("nirubar: reloaded"),
                     Err(e) => eprintln!("nirubar: reload rejected: {e}"),
@@ -3653,8 +3656,8 @@ impl Bar {
                 // runs without a window manager as well; the window
                 // manager normally turns them into the serial bump
                 // below, and this path covers running the bar alone.
-                let reload =
-                    e.type_ == self.atom("_NIRUWM_COMMAND") && matches!(e.data.as_data32()[0], 4);
+                let reload = e.type_ == self.atom(nirux_ipc::prop::WM_COMMAND.name)
+                    && matches!(e.data.as_data32()[0], 4);
                 if reload {
                     match self.reload() {
                         Ok(()) => eprintln!("nirubar: reloaded"),
@@ -3911,7 +3914,7 @@ fn discover_monitors(
         .get_property(
             false,
             root,
-            atoms["_NIRUWM_MONITORS"],
+            atoms[nirux_ipc::prop::MONITORS.name],
             atoms["UTF8_STRING"],
             0,
             4096,
@@ -4437,7 +4440,10 @@ fn reload_session() -> bool {
 fn signal_config_reload() -> Result<()> {
     let (c, s) = x11rb::connect(None)?;
     let root = c.setup().roots[s].root;
-    let atom = c.intern_atom(false, b"_NIRU_CONFIG_SERIAL")?.reply()?.atom;
+    let atom = c
+        .intern_atom(false, nirux_ipc::prop::CONFIG_SERIAL.name.as_bytes())?
+        .reply()?
+        .atom;
     let current = c
         .get_property(false, root, atom, AtomEnum::CARDINAL, 0, 1)?
         .reply()?
