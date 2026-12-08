@@ -9,7 +9,7 @@ Earlier releases are described in their release notes and commit messages.
 - The notification centre (NIRUNOTIFY's `nirunotify --center`): a right
   click on `notifications`, a middle click on `dnd`, or **Notification
   centre…** in the notifications panel opens it.
-- The shared `config.toml` may hold NIRUWM's new `[notices]` table.
+- The shared `config.toml` may hold NIRUWM's new `[notices]` table and `[monitors] back_and_forth` (NIRUWM 0.41).
 
 ## 0.38.1 (2026-12-08)
 

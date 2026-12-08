@@ -1053,6 +1053,10 @@ struct MonitorsValidation {
     #[serde(default)]
     #[allow(dead_code)]
     nmasters: Vec<usize>,
+    /// NIRUWM 0.41's workspace back and forth. Accepted, not used.
+    #[serde(default)]
+    #[allow(dead_code)]
+    back_and_forth: bool,
 }
 
 impl Default for MonitorsValidation {
@@ -1063,6 +1067,7 @@ impl Default for MonitorsValidation {
             layouts: Vec::new(),
             master_ratios: Vec::new(),
             nmasters: Vec::new(),
+            back_and_forth: false,
         }
     }
 }
@@ -1421,6 +1426,13 @@ mod tests {
             Some("bottom-right")
         );
         assert!(Config::default().smart_gaps);
+    }
+
+    #[test]
+    fn the_window_manager_back_and_forth_is_accepted() {
+        let cfg: Config = toml::from_str("[monitors]\nback_and_forth = true\n").unwrap();
+        cfg.validate()
+            .expect("[monitors] back_and_forth belongs to NIRUWM and must not stop the bar");
     }
 
     #[test]
