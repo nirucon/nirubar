@@ -36,8 +36,8 @@ options have their own optional file: `~/.config/nirubar/config.toml`. Calendar 
 | `mode` | Active NIRU work mode (focus/presentation) and minutes left, and *studio* while NIRUWM's studio mode is on (`_NIRUWM_STUDIO`, NIRUWM 0.20); click shows `niructl mode stop` or `niructl studio off` |
 | `tasks` | Running or waiting NIRU/OpenCode tasks from `niructl task list`; click for recent states, Open controls opens NIRU Actions |
 | `agent` | OpenCode entry; click to type a short prompt and start OpenCode in a centred floating terminal |
-| `dnd` | Bell or slashed bell; left click toggles DND, right click opens Quick Settings |
-| `notifications` | NIRUNOTIFY history count, read on its control socket; click for recent notifications (read when the panel opens) |
+| `dnd` | Bell or slashed bell; left click toggles DND, middle click opens the notification centre (`nirunotify --center`), right click opens Quick Settings |
+| `notifications` | NIRUNOTIFY history count, read on its control socket; click for recent notifications (read when the panel opens), right click for the notification centre |
 | `disk` | Hidden until `/` or `$HOME` (listed once when they share a filesystem) is at least `disk_warn` percent used, measured like `df` every 60 seconds off the drawing thread. Then a disk mark and the fullest percentage in the warning colour, e.g. `93%`. The panel lists used, free and total space per filesystem; a click on it (or Return) opens your `terminal` running `nirux clean`, which shows what can be freed and asks once |
 | `drives` | Removable drives (USB sticks, SD cards, external disks) from UDisks2, read with one D-Bus call when UDisks2 signals a change; hidden while none is attached. One drive shows its label, several a count. The panel lists label, size, mount point and free space. Middle click (or Return in the panel) mounts the first drive if needed and opens it with `xdg-open`; right click ejects all of them safely: unmounted (which waits for writing to finish), then powered off, with a notification "LABEL can be removed" or why not (for example a file still open). A drive with a filesystem in `/etc/fstab` or `/etc/crypttab`, or mounted outside `/media`, is the system's and never listed. Also `nirubar --drives list\|open\|eject` |
 | `timer` | Focus and egg timer. Idle it is an hourglass; scroll sets the length (1-minute steps below 5, 5 up to 60, 15 above, at most 180), shown for a moment; right click starts, pauses and resumes; middle click resets. Running it shows the time left, e.g. `24:13`, repainted once a second only while it runs. At the end: a notification that stays and NIRUX's `timer-done` sound (see Sounds below). Scroll while it runs adds or takes a minute. Every bar shows the same timer, and it survives a bar restart (state in `$XDG_RUNTIME_DIR`). Settings in `[timer]`, see below. Also `nirubar --timer status\|start\|pause\|toggle\|reset\|set MINUTES` for key bindings |
@@ -248,7 +248,7 @@ window, where it has one, is the last row, Open settings.
 | `battery` | the power profile selector |
 | `network` | choose a Wi-Fi network |
 | `updates` | check now, upgrade the system in a terminal, update NIRUX in a terminal |
-| `notifications` | clear all, Do Not Disturb on or off |
+| `notifications` | the notification centre, clear all, Do Not Disturb on or off |
 | `pulse` | NIRUSYS when installed, otherwise a system monitor (`btop`, `htop` or `top`) in a terminal |
 | `timer` | start 5, 15, 25, 45 or 60 minutes; pause or resume, a minute or five more or less, reset. Typed digits and Return start that many minutes, Space pauses |
 

@@ -2,6 +2,15 @@
 
 Earlier releases are described in their release notes and commit messages.
 
+## Unreleased
+
+### Added
+
+- The notification centre (NIRUNOTIFY's `nirunotify --center`): a right
+  click on `notifications`, a middle click on `dnd`, or **Notification
+  centre…** in the notifications panel opens it.
+- The shared `config.toml` may hold NIRUWM's new `[notices]` table.
+
 ## 0.38.1 (2026-12-08)
 
 Internal cleanup and test hygiene, no change in behaviour. Needs nirux-ipc

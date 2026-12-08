@@ -3279,6 +3279,12 @@ impl Module for Notifications {
         }
         let dnd = notification_dnd();
         vec![
+            Action::ui(
+                "Notification centre…",
+                "notify-center",
+                "nirunotify",
+                &["--center"],
+            ),
             Action::toggle("Clear all", "notify-clear", "nirunotify", &["--clear"]),
             Action::toggle(
                 if dnd == Some(true) {
@@ -3292,9 +3298,25 @@ impl Module for Notifications {
             ),
         ]
     }
+    fn control(&mut self, input: Input) -> Option<Control> {
+        // A right click opens the notification centre (its own window, with
+        // the whole history and Open and Dismiss per notification).
+        match input {
+            Input::Right if command_present("nirunotify") => Some(notification_center()),
+            _ => None,
+        }
+    }
     fn controlled(&mut self) {
         self.count.kick();
     }
+}
+
+/// NIRUNOTIFY's notification centre (`nirunotify --center`, a toggle).
+fn notification_center() -> Control {
+    Control::ui(
+        "notify-center",
+        Some(("nirunotify".into(), vec!["--center".into()])),
+    )
 }
 
 /// Do Not Disturb state, backed by the NIRUNOTIFY control socket.
@@ -3386,6 +3408,7 @@ impl Module for Dnd {
                 format!("DND is {state}"),
                 String::new(),
                 "left click: toggle".into(),
+                "middle click: the notification centre".into(),
                 "right click: open Quick Settings".into(),
             ],
         ))
@@ -3402,6 +3425,7 @@ impl Module for Dnd {
                 "quick-settings",
                 Some(("nirulauncher".into(), vec!["--quick".into()])),
             )),
+            Input::Middle if command_present("nirunotify") => Some(notification_center()),
             _ => None,
         }
     }

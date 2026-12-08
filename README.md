@@ -123,7 +123,7 @@ Add, remove or reorder modules in `[bar] modules`:
 | `privacy` | A dot while an app uses the microphone, a camera or NIRUCLIP records the screen; click lists the apps |
 | `recording` | NIRUCLIP recording timer; right-click stop and save |
 | `share`, `nirusec` | NIRUSHARE inbox entry; NIRUSEC state mark |
-| `dnd`, `notifications` | Do Not Disturb toggle; notification history, with Clear all and Do Not Disturb in the panel |
+| `dnd`, `notifications` | Do Not Disturb toggle; notification history, with the notification centre, Clear all and Do Not Disturb in the panel (a right click on `notifications` or a middle click on `dnd` opens the centre) |
 | `disk` | Red disk mark and percentage, only while `/` or your home is at least `disk_warn` (90) percent full; click for used/free space and a clean-up with `nirux clean` |
 | `drives` | USB sticks, SD cards and external disks, only while one is attached; middle-click opens, right-click ejects all safely |
 | `timer` | Focus and egg timer; the panel starts 5, 15, 25, 45 or 60 minutes, pauses, adds or takes minutes and resets; type minutes in it and press Return, Space pauses. On the bar: scroll sets minutes, right-click start/pause, middle-click reset. A notice and the `timer-done` sound at the end |
