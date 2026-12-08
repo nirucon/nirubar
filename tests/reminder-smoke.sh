@@ -11,6 +11,9 @@
 #
 # Needs: Xvfb, dbus-run-session, dbus-monitor, python3, xdotool, xwininfo.
 # Never touches DISPLAY :0 or the real HOME.
+# Its own process group: whatever it starts ends with it (tests/pgroup.sh).
+# shellcheck disable=SC1091
+. "$(dirname "$0")/pgroup.sh"
 set -eu
 BAR=$(readlink -f "${1:?usage: reminder-smoke.sh NIRUBAR NIRUNOTIFY}")
 NOTIFY=$(readlink -f "${2:?usage: reminder-smoke.sh NIRUBAR NIRUNOTIFY}")

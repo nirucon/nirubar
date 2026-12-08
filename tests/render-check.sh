@@ -2,6 +2,9 @@
 # Real X11 render check for NIRUBAR. Run inside a container with:
 #   xvfb x11-utils imagemagick fonts-dejavu-core
 # Usage: render-check.sh /path/to/nirubar
+# Its own process group: whatever it starts ends with it (tests/pgroup.sh).
+# shellcheck disable=SC1091
+. "$(dirname "$0")/pgroup.sh"
 set -eu
 BIN="${1:?path to nirubar binary}"
 export DISPLAY=${XVFB_DISPLAY:-:99}

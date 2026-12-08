@@ -5,6 +5,9 @@
 # or removed changes the windows in place without a new process. The window
 # manager's own list (_NIRUWM_MONITORS with heights) wins over RandR.
 # Usage: tests/all-monitors.sh PATH/TO/nirubar   (XVFB_DISPLAY=:62 to choose)
+# Its own process group: whatever it starts ends with it (tests/pgroup.sh).
+# shellcheck disable=SC1091
+. "$(dirname "$0")/pgroup.sh"
 set -eu
 BIN=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 T=$(mktemp -d)

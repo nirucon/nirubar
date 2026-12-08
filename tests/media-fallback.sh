@@ -1,6 +1,9 @@
 #!/bin/sh
 # A provider without --follow must fall back to bounded one-shot snapshots.
 # Run under xvfb-run; the private PATH and config never touch the user's session.
+# Its own process group: whatever it starts ends with it (tests/pgroup.sh).
+# shellcheck disable=SC1091
+. "$(dirname "$0")/pgroup.sh"
 set -eu
 BIN=${1:?pass path to nirubar}
 TEST=$(mktemp -d)

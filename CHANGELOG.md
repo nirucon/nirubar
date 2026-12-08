@@ -2,9 +2,10 @@
 
 Earlier releases are described in their release notes and commit messages.
 
-## Unreleased (b-ipc): 0.38.1
+## 0.38.1 (2026-12-08)
 
-Internal cleanup, no change in behaviour. Needs nirux-ipc 0.3.0.
+Internal cleanup and test hygiene, no change in behaviour. Needs nirux-ipc
+0.3.0.
 
 - The device event socket comes from `nirux_ipc::uevent` instead of a
   copied file.
@@ -12,6 +13,11 @@ Internal cleanup, no change in behaviour. Needs nirux-ipc 0.3.0.
   `_NIRUWM_STUDIO`, `_NIRUWM_PRESENTING`, `_NIRUWM_MONITORS`,
   `_NIRU_CONFIG_SERIAL`, `_NIRUWM_COMMAND`) are named by the nirux-ipc
   registry; the names and formats are unchanged.
+- Tests: every test that starts helpers (Xvfb, dbus-daemon, dbus-monitor,
+  fixtures) runs in a process group of its own (`tests/pgroup.sh`, with
+  setsid). When the test ends, fails or is interrupted, whatever is still
+  in that group is ended, so a run leaves no orphans behind. Only that
+  group is signalled.
 
 ## 0.38.0 (2026-12-07)
 

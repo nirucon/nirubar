@@ -1,6 +1,9 @@
 #!/bin/sh
 # Exercise sink/server events and subscriber cleanup with private helpers.
 # Run under xvfb-run; this never changes the machine's audio devices.
+# Its own process group: whatever it starts ends with it (tests/pgroup.sh).
+# shellcheck disable=SC1091
+. "$(dirname "$0")/pgroup.sh"
 set -eu
 BIN=${1:?pass path to nirubar}
 TEST=$(mktemp -d)
