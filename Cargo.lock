@@ -441,6 +441,7 @@ dependencies = [
  "indexmap",
  "libc",
  "nirukit",
+ "nirux-ipc",
  "png",
  "serde",
  "serde_json",
@@ -460,6 +461,15 @@ dependencies = [
  "ab_glyph",
  "libc",
  "toml",
+ "x11rb",
+]
+
+[[package]]
+name = "nirux-ipc"
+version = "0.3.0"
+source = "git+https://github.com/nirucon/nirux-ipc?tag=v0.3.0#a3c1bb242c8e4a9f23e3e7ad4aa4d4deab89616c"
+dependencies = [
+ "libc",
  "x11rb",
 ]
 
