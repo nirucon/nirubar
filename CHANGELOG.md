@@ -2,14 +2,24 @@
 
 Earlier releases are described in their release notes and commit messages.
 
-## Unreleased
+## 0.39.0 (2026-12-08)
 
 ### Added
 
 - The notification centre (NIRUNOTIFY's `nirunotify --center`): a right
   click on `notifications`, a middle click on `dnd`, or **Notification
   centre…** in the notifications panel opens it.
-- The shared `config.toml` may hold NIRUWM's new `[notices]` table and `[monitors] back_and_forth` (NIRUWM 0.41).
+- The shared `config.toml` may hold NIRUWM's new `[notices]` table and `[monitors] back_and_forth` (NIRUWM 0.42).
+
+### Changed
+
+- Fewer idle wakeups: the `timer`, `drives` and `headset` modules (all in the
+  NIRUX default list) asked for a render every second although nothing
+  changed. Drives and headset now render when UDisks2 or BlueZ signal a
+  change, and the timer each second only while it runs (otherwise when its
+  state file changes, and once 3 s after a scroll). An idle bar now sleeps
+  until the next minute instead of waking every second (measured in the
+  NIRUX performance VM).
 
 ## 0.38.1 (2026-12-08)
 

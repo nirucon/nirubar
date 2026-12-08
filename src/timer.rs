@@ -211,6 +211,11 @@ fn runtime_dir() -> PathBuf {
         .unwrap_or_else(std::env::temp_dir)
 }
 
+/// The folder of the shared state file, which the bar module watches.
+pub fn state_folder() -> PathBuf {
+    runtime_dir()
+}
+
 fn state_path() -> PathBuf {
     runtime_dir().join(format!("nirubar-timer-{}", unsafe { libc::getuid() }))
 }
