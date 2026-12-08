@@ -2,6 +2,16 @@
 
 Earlier releases are described in their release notes and commit messages.
 
+## Unreleased
+
+- Fewer idle wakeups: the `timer`, `drives` and `headset` modules (all in the
+  NIRUX default list) asked for a render every second although nothing
+  changed. Drives and headset now render when UDisks2 or BlueZ signal a
+  change, and the timer each second only while it runs (otherwise when its
+  state file changes, and once 3 s after a scroll). An idle bar now sleeps
+  until the next minute instead of waking every second (measured in the
+  NIRUX performance VM).
+
 ## 0.38.1 (2026-12-08)
 
 Internal cleanup and test hygiene, no change in behaviour. Needs nirux-ipc

@@ -2555,6 +2555,14 @@ impl Module for Drives {
     fn side(&self) -> Side {
         Side::Right
     }
+    fn refresh(&self) -> Refresh {
+        // UDisks2 signals wake the bar (the sampler thread); a test fixture
+        // is read every second.
+        match self.monitor {
+            crate::drives::Monitor::Watched(_) => Refresh::OnChange,
+            crate::drives::Monitor::Fixture(_) => Refresh::EverySecond,
+        }
+    }
     fn render(&mut self) -> String {
         crate::drives::text(&self.monitor.volumes(), self.icons.drives)
     }
@@ -2591,6 +2599,8 @@ pub struct TimerModule {
     timer: crate::timer::Timer,
     /// Minutes typed in the open panel, started with Return.
     typed: String,
+    /// The timer ran at the last render (it then repaints each second).
+    running: bool,
 }
 
 /// A digit from an X keycode: the number row and the keypad.
@@ -2624,7 +2634,25 @@ impl Module for TimerModule {
     fn side(&self) -> Side {
         Side::Right
     }
+    fn refresh(&self) -> Refresh {
+        // A running timer counts down each second; the chosen length shows
+        // for a moment after a scroll; otherwise the shared state file only
+        // changes when someone acts (watched, see `watches`).
+        if self.running {
+            return Refresh::EverySecond;
+        }
+        match self.timer.adjusted {
+            Some(at) if at.elapsed() < Duration::from_secs(3) => {
+                Refresh::At(at + Duration::from_secs(3))
+            }
+            _ => Refresh::OnChange,
+        }
+    }
+    fn watches(&self) -> Vec<crate::watch::Watch> {
+        vec![crate::watch::Watch::Folder(crate::timer::state_folder())]
+    }
     fn render(&mut self) -> String {
+        self.running = self.timer.running();
         self.timer.text(self.icons.timer, self.icons.pause)
     }
     fn tint(&self) -> Tint {
@@ -2737,6 +2765,14 @@ impl Module for Headset {
     }
     fn side(&self) -> Side {
         Side::Right
+    }
+    fn refresh(&self) -> Refresh {
+        // BlueZ signals wake the bar (the sampler thread); a test fixture is
+        // read every second.
+        match self.monitor {
+            crate::headset::Monitor::Watched(_) => Refresh::OnChange,
+            crate::headset::Monitor::Fixture(_) => Refresh::EverySecond,
+        }
     }
     fn render(&mut self) -> String {
         crate::headset::text(&self.monitor.devices(), self.icons.headset)
@@ -3728,6 +3764,7 @@ pub fn build(
                 icons,
                 timer: crate::timer::Timer::new(),
                 typed: String::new(),
+                running: false,
             })),
             "restart" => out.push(Box::new(Restart {
                 icons,
