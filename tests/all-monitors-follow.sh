@@ -4,6 +4,9 @@
 # volume and microphone at once on every window, without starting its own
 # PipeWire reader. Uses a fake pw-dump; never touches the machine's audio.
 # Usage: tests/all-monitors-follow.sh PATH/TO/nirubar   (XVFB_DISPLAY=:63 to choose)
+# Its own process group: whatever it starts ends with it (tests/pgroup.sh).
+# shellcheck disable=SC1091
+. "$(dirname "$0")/pgroup.sh"
 set -eu
 BIN=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 T=$(mktemp -d)

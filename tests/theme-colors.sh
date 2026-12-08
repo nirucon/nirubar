@@ -1,6 +1,9 @@
 #!/bin/sh
 # Exact rendered background colour for every built-in theme and a custom theme.
 # Usage: theme-colors.sh /path/to/nirubar
+# Its own process group: whatever it starts ends with it (tests/pgroup.sh).
+# shellcheck disable=SC1091
+. "$(dirname "$0")/pgroup.sh"
 set -eu
 BIN="${1:?path to nirubar binary}"
 HERE=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)

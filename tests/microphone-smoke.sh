@@ -1,5 +1,8 @@
 #!/bin/sh
 # Run under xvfb-run. Fake the shared CLI; never touches real audio.
+# Its own process group: whatever it starts ends with it (tests/pgroup.sh).
+# shellcheck disable=SC1091
+. "$(dirname "$0")/pgroup.sh"
 set -eu
 BIN=${1:?usage: microphone-smoke.sh /absolute/path/to/nirubar}
 T=$(mktemp -d)

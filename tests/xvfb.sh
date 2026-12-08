@@ -4,6 +4,9 @@
 # running wpctl or niructl, hand the reader over when its bar exits, and
 # stay idle. Uses a fake pw-dump; never touches the machine's audio.
 # Usage: tests/xvfb.sh PATH/TO/nirubar   (XVFB_DISPLAY=:61 to choose)
+# Its own process group: whatever it starts ends with it (tests/pgroup.sh).
+# shellcheck disable=SC1091
+. "$(dirname "$0")/pgroup.sh"
 set -eu
 BIN=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 T=$(mktemp -d)

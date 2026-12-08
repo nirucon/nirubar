@@ -1,6 +1,9 @@
 #!/bin/sh
 # Run under xvfb-run. Fixtures stand in for UDisks2 and BlueZ; no drive or
 # Bluetooth device is touched. Each module runs alone at the right edge.
+# Its own process group: whatever it starts ends with it (tests/pgroup.sh).
+# shellcheck disable=SC1091
+. "$(dirname "$0")/pgroup.sh"
 set -eu
 BIN=${1:?usage: drives-timer-headset-smoke.sh /absolute/path/to/nirubar}
 SHOT=${2:-}
