@@ -67,6 +67,8 @@ pub struct Config {
     pub pip: toml::Value,
     /// NIRUWM's notices about automatic changes (`[notices]`).
     pub notices: toml::Value,
+    /// NIRUWM-only Scroll columns (`[scroll]`, NIRUWM 0.43.0).
+    pub scroll: toml::Value,
     /// NIRUWM-only: no gaps or border with one tiled window (NIRUWM 0.32.0).
     /// Accepted so the shared file loads; the bar does not use it.
     pub smart_gaps: bool,
@@ -260,6 +262,7 @@ impl Default for Config {
             studio: toml::Value::Table(Default::default()),
             pip: toml::Value::Table(Default::default()),
             notices: toml::Value::Table(Default::default()),
+            scroll: toml::Value::Table(Default::default()),
             smart_gaps: true,
             rules: Vec::new(),
             popup_timeouts: Default::default(),
@@ -1445,6 +1448,14 @@ mod tests {
         let cfg: Config = toml::from_str("[monitors]\nback_and_forth = true\n").unwrap();
         cfg.validate()
             .expect("[monitors] back_and_forth belongs to NIRUWM and must not stop the bar");
+    }
+
+    #[test]
+    fn the_window_manager_scroll_table_is_accepted() {
+        let cfg: Config = toml::from_str("[scroll]\nanimation_ms = 160\ncenter = \"always\"\n")
+            .expect("[scroll] belongs to NIRUWM and must not stop the bar");
+        cfg.validate()
+            .expect("[scroll] belongs to NIRUWM and must not stop the bar");
     }
 
     #[test]
