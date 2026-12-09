@@ -148,13 +148,20 @@ impl Renderer {
     /// is about to use and falls back to ASCII when the font lacks them.
     /// `ab_glyph` reports glyph id 0 for characters the font does not cover.
     pub fn has_glyph(&self, ch: char) -> bool {
-        self.text.borrow_mut().has(ch) || self.with_extra(ch, |_| ()).is_some()
+        // Bound first: a temporary borrow in `a || b` lives to the end of the
+        // statement, and with_extra borrows the text again.
+        let own = self.text.borrow_mut().has(ch);
+        own || self.with_extra(ch, |_| ()).is_some()
     }
 
     /// Run `f` with another installed font that has `ch`, when the text
     /// font and its symbol fallback lack it (found once through fontconfig).
     fn with_extra<R>(&self, ch: char, f: impl FnOnce(&mut Text) -> R) -> Option<R> {
-        if ch.is_ascii() || !FONTS_READY.load(Ordering::Relaxed) || self.text.borrow_mut().has(ch) {
+        if ch.is_ascii() || !FONTS_READY.load(Ordering::Relaxed) {
+            return None;
+        }
+        let own = self.text.borrow_mut().has(ch);
+        if own {
             return None;
         }
         let file = font_with(ch)?;
