@@ -16,6 +16,8 @@ use nirukit::text::{Size, Text};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 use x11rb::{connection::Connection, protocol::xproto::*, rust_connection::RustConnection};
 
 /// The text font of the bar, shared with its panels: (`font_path`, text).
@@ -25,6 +27,90 @@ thread_local! {
     /// The bar's current text, so that a panel painted with the same font
     /// reuses its glyph masks instead of loading the font again.
     static CURRENT: RefCell<Option<Shared>> = const { RefCell::new(None) };
+}
+
+/// Set once a renderer exists: from then on [`drawable`] asks fontconfig.
+/// Before (and in unit tests) every icon counts as drawable.
+static FONTS_READY: AtomicBool = AtomicBool::new(false);
+
+/// Per icon character: the font file fontconfig says has it (`None`: no
+/// installed font does). Asked once per character, never on a redraw.
+static COVERAGE: Mutex<Option<HashMap<char, Option<String>>>> = Mutex::new(None);
+
+/// The best installed font file for `ch` by fontconfig's charset: a Nerd
+/// Font (Mono, Regular, JetBrainsMono first) over anything else.
+fn font_with(ch: char) -> Option<String> {
+    let mut guard = COVERAGE.lock().unwrap_or_else(|e| e.into_inner());
+    let map = guard.get_or_insert_with(HashMap::new);
+    if let Some(hit) = map.get(&ch) {
+        return hit.clone();
+    }
+    let found = std::process::Command::new("fc-list")
+        .args(["--format", "%{file}\n", &format!(":charset={:x}", u32::from(ch))])
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| best_font_file(&String::from_utf8_lossy(&o.stdout)));
+    map.insert(ch, found.clone());
+    found
+}
+
+/// The file to draw an icon from, of the files fontconfig listed.
+fn best_font_file(list: &str) -> Option<String> {
+    let score = |f: &str| {
+        let name = f.rsplit('/').next().unwrap_or(f);
+        let mut s = 0;
+        if name.contains("NerdFont") || name.contains("Nerd Font") {
+            s += 8;
+        }
+        if name.contains("Mono") {
+            s += 4;
+        }
+        if name.contains("Regular") {
+            s += 2;
+        }
+        if name.starts_with("JetBrainsMono") && !name.starts_with("JetBrainsMonoNL") {
+            s += 1;
+        }
+        s
+    };
+    list.lines()
+        .map(str::trim)
+        .filter(|f| f.ends_with(".ttf") || f.ends_with(".otf"))
+        .max_by_key(|f| (score(f), std::cmp::Reverse(f.len())))
+        .map(str::to_string)
+}
+
+/// Whether the bar can draw every character of `icon`: from its font, its
+/// symbol fallback or another installed font fontconfig finds. A glyph no
+/// font has would be a blank box, so callers show a letter instead.
+pub fn drawable(icon: &str) -> bool {
+    if !FONTS_READY.load(Ordering::Relaxed) {
+        return true;
+    }
+    icon.chars().all(|ch| {
+        ch.is_ascii()
+            || CURRENT.with(|c| {
+                c.borrow()
+                    .as_ref()
+                    .is_some_and(|(_, text)| text.borrow_mut().has(ch))
+            })
+            || font_with(ch).is_some()
+    })
+}
+
+/// `icon` when the bar can draw it, else the first letter of `label`
+/// (upper case): never a blank box for a layout or a mode.
+pub fn icon_or_letter(icon: &str, label: &str) -> String {
+    if icon.is_empty() || drawable(icon) {
+        return icon.to_string();
+    }
+    label
+        .chars()
+        .find(|c| c.is_alphanumeric())
+        .map(|c| c.to_uppercase().collect())
+        .unwrap_or_default()
 }
 
 pub struct Renderer {
@@ -47,6 +133,8 @@ pub struct Renderer {
     icon_cells: RefCell<HashMap<char, i16>>,
     /// True when `back` is a window rather than a pixmap.
     direct: bool,
+    /// Fonts loaded for icons the text font and its fallback lack, by file.
+    extra: RefCell<HashMap<String, Option<Text>>>,
 }
 
 impl Renderer {
@@ -56,7 +144,26 @@ impl Renderer {
     /// is about to use and falls back to ASCII when the font lacks them.
     /// `ab_glyph` reports glyph id 0 for characters the font does not cover.
     pub fn has_glyph(&self, ch: char) -> bool {
-        self.text.borrow_mut().has(ch)
+        self.text.borrow_mut().has(ch) || self.with_extra(ch, |_| ()).is_some()
+    }
+
+    /// Run `f` with another installed font that has `ch`, when the text
+    /// font and its symbol fallback lack it (found once through fontconfig).
+    fn with_extra<R>(&self, ch: char, f: impl FnOnce(&mut Text) -> R) -> Option<R> {
+        if ch.is_ascii() || !FONTS_READY.load(Ordering::Relaxed) || self.text.borrow_mut().has(ch)
+        {
+            return None;
+        }
+        let file = font_with(ch)?;
+        let mut extra = self.extra.borrow_mut();
+        let text = extra
+            .entry(file.clone())
+            .or_insert_with(|| Text::new(Some(&file)).ok().map(Text::without_symbols))
+            .as_mut()?;
+        if !text.covers(ch) {
+            return None;
+        }
+        Some(f(text))
     }
 
     /// A renderer that draws straight onto `target` with no backing pixmap.
@@ -110,6 +217,7 @@ impl Renderer {
                 text
             }
         };
+        FONTS_READY.store(true, Ordering::Relaxed);
         let depth = c.get_geometry(root)?.reply()?.depth;
         if ![24, 32].contains(&depth)
             || !c
@@ -148,6 +256,7 @@ impl Renderer {
             height: cfg.bar_height,
             icon_cells: RefCell::new(HashMap::new()),
             direct: target.is_some(),
+            extra: RefCell::new(HashMap::new()),
         })
     }
 
@@ -207,7 +316,10 @@ impl Renderer {
         if let Some(n) = self.icon_cells.borrow().get(&ch) {
             return *n;
         }
-        let ink = self.text.borrow_mut().ink_width(ch, self.size);
+        let size = self.size;
+        let ink = self
+            .with_extra(ch, |t| t.ink_width(ch, size))
+            .unwrap_or_else(|| self.text.borrow_mut().ink_width(ch, size));
         let n = wide_cells(ink, self.advance);
         self.icon_cells.borrow_mut().insert(ch, n);
         n
@@ -470,6 +582,34 @@ impl Renderer {
         fg: u32,
         bg: u32,
     ) -> Result<()> {
+        let size = self.size;
+        if let Some(r) = self.with_extra(ch, |t| {
+            t.glyph(ch, size).map(|g| {
+                (
+                    g.x,
+                    g.y,
+                    g.w,
+                    g.h,
+                    g.coverage.to_vec(),
+                )
+            })
+        }) {
+            let Some((x, y, w, h, coverage)) = r else {
+                return Ok(());
+            };
+            let at = match centre {
+                Some(span) => pen.saturating_add(((i32::from(span) - w) / 2 - x) as i16),
+                None => pen,
+            };
+            let mask = Mask {
+                width: w as u16,
+                height: h as u16,
+                x: x as i16,
+                y: y as i16,
+                coverage: &coverage,
+            };
+            return self.blend(c, gc, &mask, at, baseline, fg, bg);
+        }
         let mut text = self.text.borrow_mut();
         let Some(g) = text.glyph(ch, self.size) else {
             return Ok(());
@@ -634,6 +774,32 @@ fn load_font(cfg: &Config) -> crate::Result<Text> {
         })?,
     };
     Ok(text.with_symbols(SYMBOLS, SYMBOL_FILES))
+}
+
+#[cfg(test)]
+mod font_tests {
+    use super::*;
+
+    #[test]
+    fn icons_come_from_a_nerd_font_mono_regular_first() {
+        let list = "/usr/share/fonts/opentype/font-awesome/FontAwesome.otf\n\
+                    /h/.local/share/fonts/JetBrainsMonoNLNerdFontMono-Thin.ttf\n\
+                    /h/.local/share/fonts/JetBrainsMonoNerdFont-BoldItalic.ttf\n\
+                    /h/.local/share/fonts/JetBrainsMonoNerdFontMono-Regular.ttf\n\
+                    /h/.local/share/fonts/JetBrainsMonoNerdFontPropo-Regular.ttf\n";
+        assert_eq!(
+            best_font_file(list).as_deref(),
+            Some("/h/.local/share/fonts/JetBrainsMonoNerdFontMono-Regular.ttf")
+        );
+        assert_eq!(best_font_file(""), None);
+    }
+
+    #[test]
+    fn a_missing_icon_becomes_the_label_letter() {
+        // Before any renderer exists every icon counts as drawable.
+        assert_eq!(icon_or_letter("\u{f0bd8}", "Tile"), "\u{f0bd8}");
+        assert_eq!(icon_or_letter("", "Tile"), "");
+    }
 }
 
 #[cfg(test)]

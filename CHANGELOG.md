@@ -2,6 +2,19 @@
 
 Earlier releases are described in their release notes and commit messages.
 
+## 0.41.1 (2026-12-09)
+
+### Fixed
+
+- **Layout and mode icons drawn as a box** on hosts whose bar font and
+  symbol fallback lack the Material Design Nerd Font glyphs NIRUWM 0.43
+  uses (Debian with Font Awesome 4 only, an older Symbols Nerd Font): an
+  icon the font lacks is now taken from any installed font fontconfig says
+  has it (a Nerd Font Mono Regular first, looked up once per icon, never
+  on a redraw), and an icon no font has shows the layout's or mode's first
+  letter instead of a box. Layout module, mode icon, mode list and layout
+  quick list alike.
+
 ## 0.41.0 (2026-12-09)
 
 Works with NIRUREMOTE 0.3 (`niruremote sessions --watch --json`, `host

@@ -779,7 +779,8 @@ pub fn layout_rows(
                 &l.label
             };
             let pad = label_width.saturating_sub(label.chars().count());
-            let text = format!("{} {label}{}  {}", l.icon, " ".repeat(pad), l.key);
+            let icon = crate::render::icon_or_letter(&l.icon, label);
+            let text = format!("{icon} {label}{}  {}", " ".repeat(pad), l.key);
             (
                 chosen(on, text.trim_end()),
                 vec!["layout".into(), "set".into(), l.name.clone()],
@@ -844,7 +845,7 @@ impl Module for LayoutMode {
         let icon = crate::wmstate::cached_layouts()
             .into_iter()
             .find(|l| l.name == current)
-            .map(|l| l.icon)
+            .map(|l| crate::render::icon_or_letter(&l.icon, &l.label))
             // Plain icons (a font without Nerd glyphs) keep the word.
             .filter(|i| !i.is_empty() && self.icons.layout != "layout")
             .unwrap_or_else(|| self.icons.layout.to_string());
@@ -889,7 +890,10 @@ impl Module for LayoutMode {
                 } else {
                     &entry.label
                 };
-                lines.push(format!("{} {label}", entry.icon));
+                lines.push(format!(
+                    "{} {label}",
+                    crate::render::icon_or_letter(&entry.icon, label)
+                ));
                 if !entry.description.is_empty() {
                     lines.push(entry.description.clone());
                 }
@@ -975,8 +979,11 @@ impl WorkMode {
         let listed = crate::wmstate::cached_modes()
             .into_iter()
             .find(|m| m.name == name)
-            .map(|m| m.icon)
-            .filter(|i| !i.is_empty());
+            .filter(|m| !m.icon.is_empty())
+            .map(|m| {
+                let label = if m.label.is_empty() { &m.name } else { &m.label };
+                crate::render::icon_or_letter(&m.icon, label)
+            });
         listed.unwrap_or_else(|| match name {
             "studio" => self.icons.studio.to_string(),
             _ => self.icons.mode.to_string(),
@@ -1020,7 +1027,8 @@ pub fn mode_rows(
             &m.label
         };
         let pad = label_width.saturating_sub(label.chars().count());
-        let mut text = format!("{} {label}{}  {}", m.icon, " ".repeat(pad), m.description);
+        let icon = crate::render::icon_or_letter(&m.icon, label);
+        let mut text = format!("{icon} {label}{}  {}", " ".repeat(pad), m.description);
         if on {
             text.push_str(&format!(" [{}]", crate::wmstate::describe_source(source)));
         }
