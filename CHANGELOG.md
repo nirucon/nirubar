@@ -2,6 +2,13 @@
 
 Earlier releases are described in their release notes and commit messages.
 
+## 0.40.1 (2026-12-09)
+
+### Fixed
+
+- NIRUWM 0.43's `[scroll]` table in the shared configuration no longer stops
+  the bar ("unknown field `scroll`"); the bar accepts and ignores it.
+
 ## 0.40.0 (2026-12-09)
 
 ### Added
