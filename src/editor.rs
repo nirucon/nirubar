@@ -17,6 +17,10 @@ use std::fs;
 /// are off, with what it shows.
 pub const CATALOG: &[(&str, &str)] = &[
     ("workspaces", "Workspace cells; click to switch"),
+    (
+        "tabs",
+        "Tab row of a monocle or deck workspace; click to focus",
+    ),
     ("dictation", "NIRUDICTATE recording and transcribing mark"),
     (
         "privacy",
@@ -24,7 +28,10 @@ pub const CATALOG: &[(&str, &str)] = &[
     ),
     ("recording", "NIRUCLIP recording timer"),
     ("scratchpad", "NIRUWM scratchpads"),
-    ("layout", "The current NIRUWM layout"),
+    (
+        "layout",
+        "The current NIRUWM layout; click for the quick list",
+    ),
     ("media", "The playing track with a progress line"),
     ("volume", "Output volume and mute"),
     ("microphone", "Microphone mute and gain"),
@@ -35,7 +42,7 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("wifi", "Wi-Fi connection"),
     ("bluetooth", "Bluetooth power and connected device"),
     ("powerprofile", "Active power profile"),
-    ("mode", "Work mode countdown and studio mode"),
+    ("mode", "The active mode; click to choose another"),
     ("battery", "Battery charge and state"),
     ("updates", "Available package updates"),
     ("niruxupdate", "A newer NIRUX release"),

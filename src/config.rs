@@ -139,6 +139,10 @@ pub struct Bar {
     pub follow_default_modules: bool,
     /// Always show input state, or hide healthy unmuted input until muted.
     pub microphone_visibility: String,
+    /// The `mode` module: `always` (default) shows the mode icon also while
+    /// the mode is normal, `active` only while another mode is on. An
+    /// unknown value warns and behaves as `always`.
+    pub mode_visibility: String,
     /// Workspace labels shown instead of 1..9.
     pub tags: Vec<String>,
     /// Preset for the workspace labels: 1 numbers, 2 icons, 3 text. Wins over
@@ -335,6 +339,7 @@ impl Default for Bar {
             presenting_hide: default_presenting_hide(),
             modules: vec![
                 "workspaces".into(),
+                "tabs".into(),
                 "dictation".into(),
                 "privacy".into(),
                 "recording".into(),
@@ -363,6 +368,7 @@ impl Default for Bar {
             tags: (1..=10).map(|n| n.to_string()).collect(),
             workspace_layout: None,
             microphone_visibility: "always".into(),
+            mode_visibility: "always".into(),
             show_date: true,
             show_time: true,
             date_format: "%Y-%m-%d".into(),
@@ -671,6 +677,12 @@ impl Config {
         }
         if !(1..=99).contains(&self.bar.disk_warn) {
             return Err("bar.disk_warn must be between 1 and 99".into());
+        }
+        if !matches!(self.bar.mode_visibility.as_str(), "always" | "active") {
+            eprintln!(
+                "nirubar: bar.mode_visibility {:?} is not always or active; using always",
+                self.bar.mode_visibility
+            );
         }
 
         let wallpaper: WallpaperValidation = self.wallpaper.clone().try_into()?;
@@ -1892,6 +1904,7 @@ action = "terminal"
     fn default_modules_are_the_nirux_list() {
         let want = [
             "workspaces",
+            "tabs",
             "dictation",
             "privacy",
             "recording",
@@ -1950,6 +1963,15 @@ action = "terminal"
         assert!(!own.bar.hidden_while_presenting("media", true));
         let none = Config::from_text("[bar]\npresenting_hide = []\n").unwrap();
         assert!(!none.bar.hidden_while_presenting("media", true));
+    }
+
+    #[test]
+    fn mode_visibility_defaults_to_always_and_never_refuses() {
+        assert_eq!(Config::default().bar.mode_visibility, "always");
+        let active = Config::from_text("[bar]\nmode_visibility = \"active\"\n").unwrap();
+        assert_eq!(active.bar.mode_visibility, "active");
+        // An unknown value warns and behaves as always: never a refused file.
+        assert!(Config::from_text("[bar]\nmode_visibility = \"sometimes\"\n").is_ok());
     }
 
     #[test]

@@ -229,7 +229,15 @@ position = "top"
 # transcribing, nothing otherwise (and nothing when it is not installed).
 # Add "bluetooth" for adapter/device status; hidden when no adapter exists.
 # Add "powerprofile" for Power saver/Balanced/Performance when PPD is available.
-# Add "layout" for the current NIRUWM layout; click it to list all layouts.
+# "layout" shows the current NIRUWM layout. Left click: the quick list of
+# layouts (and Scroll's column widths); wheel: next or previous layout;
+# right click: NIRULAYOUT (the quick list when it is not installed).
+# "tabs" shows the windows of a monocle or deck workspace as a tab row where
+# the window title goes (NIRUWM 0.43 and later). Left click focuses a tab,
+# middle click closes it, the wheel moves between tabs. Remove it to turn the
+# tab row off.
+# "mode" is the mode picker: an icon for the active mode (normal, focus,
+# meeting, present, studio, game); click it to choose another.
 # "updates" shows how many system packages can be upgraded (apt, pacman or
 # xbps-install); it is hidden when there are none.
 # "restart" lists programs that still run from an older NIRUX version after
@@ -238,7 +246,7 @@ position = "top"
 # "wifi" is added automatically after "network" when an adapter exists; set
 # `wifi = false` to hide it. Weather settings live in
 # ~/.config/nirubar/config.toml; see weather.example.toml.
-modules = ["workspaces", "dictation", "privacy", "recording", "scratchpad", "layout", "media", "volume", "microphone", "brightness", "display", "tailscale", "network", "wifi", "bluetooth", "mode", "battery", "updates", "niruxupdate", "restart", "nirusec", "disk", "share", "weather", "clock"]
+modules = ["workspaces", "tabs", "dictation", "privacy", "recording", "scratchpad", "layout", "media", "volume", "microphone", "brightness", "display", "tailscale", "network", "wifi", "bluetooth", "mode", "battery", "updates", "niruxupdate", "restart", "nirusec", "disk", "share", "weather", "clock"]
 # `nirux update` keeps `modules` on the NIRUX default list and order, so every
 # machine looks the same. Set this to false to keep your own list.
 follow_default_modules = true
@@ -248,6 +256,9 @@ follow_default_modules = true
 presenting_hide = ["media", "notifications", "agent", "share", "tailscale", "updates", "niruxupdate", "nirusec", "dictation", "tasks", "weather"]
 # Missing input/provider stays visible even with "muted" visibility.
 microphone_visibility = "always" # "always" or "muted"
+# The mode icon: "always" (default) also shows it while the mode is normal,
+# "active" only while another mode is on. Needs NIRUWM 0.43 or later.
+# mode_visibility = "always"
 # Left: information. Right: mute. Scroll: gain (never unmutes).
 # Middle: input selector (nirulauncher --microphone).
 # Workspace labels. Numbered labels are the default.

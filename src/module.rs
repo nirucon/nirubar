@@ -279,6 +279,11 @@ pub trait Module {
     fn panel_on_right(&self) -> bool {
         false
     }
+    /// A right click opens the panel because the module has nothing better
+    /// to do with it right now (the layout module without NIRULAYOUT).
+    fn right_opens_panel(&self) -> bool {
+        false
+    }
     /// What the panel offers to do, shown under its information. The bar
     /// adds the module's `controls` view as a last row by itself.
     fn actions(&mut self) -> Vec<Action> {
@@ -697,19 +702,112 @@ impl Module for Battery {
     }
 }
 
-/// Current NIRUWM layout, published as `_NIRUWM_LAYOUT` on the root window.
+/// Current NIRUWM layout: from NIRUWM's event stream when it has one, else
+/// from the root properties (`_NIRUWM_MONITORS`, `_NIRUWM_LAYOUT`).
+///
+/// Left click opens the quick list (`niructl layouts --json`), the wheel
+/// cycles layouts, right click opens NIRULAYOUT (or the quick list when it
+/// is not installed).
 pub struct LayoutMode {
     icons: status::Icons,
     value: Arc<Mutex<String>>,
+    screen: Screen,
 }
 
+/// Width presets for the Scroll layout's columns.
+pub const SCROLL_WIDTHS: [&str; 4] = ["1/3", "1/2", "2/3", "full"];
+
 impl LayoutMode {
-    fn current(&self) -> String {
-        self.value
+    /// The layout name and, for Scroll, its column width.
+    fn state(&self) -> (String, Option<String>) {
+        let streamed = crate::wmstate::shared()
+            .lock()
+            .ok()
+            .and_then(|s| s.layout_for(self.screen.name.as_deref()).cloned());
+        if let Some(l) = streamed.filter(|l| !l.layout.is_empty()) {
+            return (l.layout, l.column_width);
+        }
+        let text = self
+            .value
             .lock()
             .map(|v| v.trim().to_string())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        (text, None)
     }
+
+    fn current(&self) -> String {
+        self.state().0
+    }
+}
+
+/// The layout module's text: icon, name, Scroll's column width, and a
+/// binding mode when one is on.
+pub fn layout_text(icon: &str, name: &str, width: Option<&str>, binding: &str) -> String {
+    if name.is_empty() {
+        return String::new();
+    }
+    let mut text = format!("{icon} {name}");
+    if let Some(width) = width.filter(|w| !w.is_empty()) {
+        text.push(' ');
+        text.push_str(width);
+    }
+    if !binding.is_empty() {
+        text.push_str(&format!(" [{binding}]"));
+    }
+    text
+}
+
+/// The quick list's rows: every layout (icon, label, key; the current one
+/// marked), then Scroll's column controls when Scroll is on.
+pub fn layout_rows(
+    list: &[crate::wmstate::LayoutEntry],
+    current: &str,
+    width: Option<&str>,
+) -> Vec<(String, Vec<String>)> {
+    let label_width = list
+        .iter()
+        .map(|l| l.label.chars().count())
+        .max()
+        .unwrap_or(0);
+    let mut rows: Vec<(String, Vec<String>)> = list
+        .iter()
+        .map(|l| {
+            let on = current == l.name || current.split_whitespace().next() == Some(&l.name);
+            let label = if l.label.is_empty() {
+                &l.name
+            } else {
+                &l.label
+            };
+            let pad = label_width.saturating_sub(label.chars().count());
+            let text = format!("{} {label}{}  {}", l.icon, " ".repeat(pad), l.key);
+            (
+                chosen(on, text.trim_end()),
+                vec!["layout".into(), "set".into(), l.name.clone()],
+            )
+        })
+        .collect();
+    if current.starts_with("scroll") {
+        for w in SCROLL_WIDTHS {
+            let label = if w == "full" {
+                "Column width: full".to_string()
+            } else {
+                format!("Column width: {w}")
+            };
+            rows.push((
+                chosen(width == Some(w), &label),
+                vec!["layout".into(), "scroll".into(), "width".into(), w.into()],
+            ));
+        }
+        rows.push((
+            "One column".into(),
+            vec!["layout".into(), "columns".into(), "1".into()],
+        ));
+        rows.push((
+            "Two columns".into(),
+            vec!["layout".into(), "columns".into(), "2".into()],
+        ));
+    }
+    rows
 }
 
 impl Module for LayoutMode {
@@ -720,24 +818,59 @@ impl Module for LayoutMode {
         Side::Right
     }
     fn render(&mut self) -> String {
-        let current = self.current();
-        if current.is_empty() {
-            return String::new();
-        }
+        let (current, width) = self.state();
+        // The layout's own glyph from `niructl layouts --json`, when known.
+        let icon = crate::wmstate::cached_layouts()
+            .into_iter()
+            .find(|l| l.name == current)
+            .map(|l| l.icon)
+            // Plain icons (a font without Nerd glyphs) keep the word.
+            .filter(|i| !i.is_empty() && self.icons.layout != "layout")
+            .unwrap_or_else(|| self.icons.layout.to_string());
         // A binding mode (NIRUWM 0.41) changes what the keys do: say so.
-        let mode = status::binding_mode();
-        if mode.is_empty() {
-            format!("{} {}", self.icons.layout, current)
-        } else {
-            format!("{} {} [{}]", self.icons.layout, current, mode)
-        }
+        layout_text(&icon, &current, width.as_deref(), &status::binding_mode())
     }
     fn refresh(&self) -> Refresh {
-        // Set from the window manager's root property (an X event).
+        // Set from the event stream or a root property: both wake the bar.
         Refresh::OnChange
+    }
+    fn control(&mut self, input: Input) -> Option<Control> {
+        let niructl =
+            |args: &[&str]| crate::wmstate::niructl().map(|p| command(&p.to_string_lossy(), args));
+        match input {
+            Input::ScrollUp => Some(Control::run("layout-step", niructl(&["layout", "prev"]))),
+            Input::ScrollDown => Some(Control::run("layout-step", niructl(&["layout", "next"]))),
+            Input::Right => crate::wmstate::find_in_path("nirulayout")
+                .map(|p| Control::ui("nirulayout", Some(command(&p.to_string_lossy(), &[])))),
+            Input::Middle => None,
+        }
+    }
+    fn right_opens_panel(&self) -> bool {
+        crate::wmstate::find_in_path("nirulayout").is_none()
     }
     fn popup(&mut self) -> Option<(String, Vec<String>)> {
         let current = self.current();
+        let list = crate::wmstate::layouts();
+        if !list.is_empty() {
+            let mut lines = vec![];
+            if let Some(entry) = list.iter().find(|l| l.name == current) {
+                let label = if entry.label.is_empty() {
+                    &entry.name
+                } else {
+                    &entry.label
+                };
+                lines.push(format!("{} {label}", entry.icon));
+                if !entry.description.is_empty() {
+                    lines.push(entry.description.clone());
+                }
+            } else {
+                lines.push(format!("Current: {current}"));
+            }
+            lines.push("Wheel: next or previous layout".into());
+            lines.push("Right click: NIRULAYOUT".into());
+            return Some(("Layout".into(), lines));
+        }
+        // An older NIRUWM without `niructl layouts --json`.
         let mut lines = vec![
             format!("Current: {current}"),
             String::new(),
@@ -762,10 +895,130 @@ impl Module for LayoutMode {
         }
         Some(("Layout".into(), lines))
     }
+    fn actions(&mut self) -> Vec<Action> {
+        let list = crate::wmstate::layouts();
+        if list.is_empty() {
+            return Vec::new();
+        }
+        let (current, width) = self.state();
+        let Some(niructl) = crate::wmstate::niructl() else {
+            return Vec::new();
+        };
+        let program = niructl.to_string_lossy().to_string();
+        layout_rows(&list, &current, width.as_deref())
+            .into_iter()
+            .map(|(label, args)| {
+                let args: Vec<&str> = args.iter().map(String::as_str).collect();
+                Action::run(label, "layout-set", &program, &args)
+            })
+            .collect()
+    }
 }
 
+/// The mode picker: one icon that always shows the active mode (normal
+/// included, unless `[bar] mode_visibility = "active"`), and a panel to
+/// choose another. Driven by NIRUWM's `mode` event; an older NIRUWM without
+/// the event stream gets the studio and timed-mode text it had before.
 pub struct WorkMode {
     pub icons: status::Icons,
+    /// `mode_visibility = "active"`: nothing while the mode is normal.
+    pub hide_normal: bool,
+}
+
+/// Minutes offered for a mode that takes them.
+pub const MODE_MINUTES: [u32; 3] = [25, 50, 90];
+
+impl WorkMode {
+    fn streamed(&self) -> Option<crate::wmstate::Mode> {
+        crate::wmstate::shared()
+            .lock()
+            .ok()
+            .filter(|s| s.connected)
+            .and_then(|s| s.mode.clone())
+    }
+
+    fn icon_for(&self, name: &str) -> String {
+        if self.icons.mode == "mode" {
+            // Plain icons: the mode's name in words.
+            return name.to_string();
+        }
+        let listed = crate::wmstate::cached_modes()
+            .into_iter()
+            .find(|m| m.name == name)
+            .map(|m| m.icon)
+            .filter(|i| !i.is_empty());
+        listed.unwrap_or_else(|| match name {
+            "studio" => self.icons.studio.to_string(),
+            _ => self.icons.mode.to_string(),
+        })
+    }
+}
+
+/// Whole minutes left until `until` (unix seconds), rounded up.
+pub fn minutes_left(until: u64, now: u64) -> u64 {
+    until.saturating_sub(now).div_ceil(60)
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// The mode panel's rows: each mode (icon, label, description, the active
+/// one marked with its source), its minute choices when it takes minutes,
+/// and "Back to normal". The second item is the `niructl` arguments, None
+/// for a row that cannot be used now.
+pub fn mode_rows(
+    list: &[crate::wmstate::ModeEntry],
+    active: &str,
+    source: &str,
+) -> Vec<(String, Option<Vec<String>>)> {
+    let label_width = list
+        .iter()
+        .filter(|m| m.name != "normal")
+        .map(|m| m.label.chars().count().max(m.name.chars().count()))
+        .max()
+        .unwrap_or(0);
+    let mut rows = Vec::new();
+    for m in list.iter().filter(|m| m.name != "normal") {
+        let on = m.name == active;
+        let label = if m.label.is_empty() {
+            &m.name
+        } else {
+            &m.label
+        };
+        let pad = label_width.saturating_sub(label.chars().count());
+        let mut text = format!("{} {label}{}  {}", m.icon, " ".repeat(pad), m.description);
+        if on {
+            text.push_str(&format!(" [{}]", crate::wmstate::describe_source(source)));
+        }
+        rows.push((
+            chosen(on, text.trim_end()),
+            Some(vec!["mode".into(), "set".into(), m.name.clone()]),
+        ));
+        if m.takes_minutes {
+            for minutes in MODE_MINUTES {
+                rows.push((
+                    format!("      {label} for {minutes} min"),
+                    Some(vec![
+                        "mode".into(),
+                        "set".into(),
+                        m.name.clone(),
+                        "--minutes".into(),
+                        minutes.to_string(),
+                    ]),
+                ));
+            }
+        }
+    }
+    let normal = active.is_empty() || active == "normal";
+    rows.push((
+        chosen(normal, "Back to normal"),
+        (!normal).then(|| vec!["mode".into(), "clear".into()]),
+    ));
+    rows
 }
 
 impl Module for WorkMode {
@@ -776,20 +1029,49 @@ impl Module for WorkMode {
         Side::Right
     }
     fn refresh(&self) -> Refresh {
-        // Studio is a root property (an X event); the mode file is watched.
         // A timed mode shows whole minutes left: render when that changes.
-        match status::mode_status() {
-            Some((_, seconds)) => {
+        let left = match self.streamed() {
+            Some(mode) => mode.until.map(|u| u.saturating_sub(unix_now())),
+            None => status::mode_status().map(|(_, seconds)| seconds),
+        };
+        match left {
+            Some(seconds) if seconds > 0 => {
                 let into = seconds % 60;
                 Refresh::At(Instant::now() + Duration::from_secs(if into == 0 { 60 } else { into }))
             }
-            None => Refresh::OnChange,
+            // The event stream, studio's root property and the watched mode
+            // file all wake the bar.
+            _ => Refresh::OnChange,
         }
     }
     fn watches(&self) -> Vec<crate::watch::Watch> {
         vec![crate::watch::Watch::Folder(state_dir("niruwm"))]
     }
+    fn tint(&self) -> Tint {
+        match self.streamed() {
+            Some(mode) if !mode.is_normal() => Tint::Accent,
+            Some(_) => Tint::Normal,
+            None if status::studio_on() || status::mode_status().is_some() => Tint::Accent,
+            None => Tint::Normal,
+        }
+    }
     fn render(&mut self) -> String {
+        if let Some(mode) = self.streamed() {
+            if mode.is_normal() {
+                return if self.hide_normal {
+                    String::new()
+                } else {
+                    self.icon_for("normal")
+                };
+            }
+            let icon = self.icon_for(&mode.active);
+            return match mode.until {
+                Some(until) if until > unix_now() => {
+                    format!("{icon} {}m", minutes_left(until, unix_now()))
+                }
+                _ => icon,
+            };
+        }
         let timed = status::mode_status().map(|(name, seconds)| {
             format!("{} {} {}m", self.icons.mode, name, seconds.div_ceil(60))
         });
@@ -797,10 +1079,45 @@ impl Module for WorkMode {
             (true, Some(timed)) => format!("{} studio {timed}", self.icons.studio),
             (true, None) => format!("{} studio", self.icons.studio),
             (false, Some(timed)) => timed,
-            (false, None) => String::new(),
+            (false, None) if self.hide_normal => String::new(),
+            (false, None) => self.icons.mode.to_string(),
         }
     }
     fn popup(&mut self) -> Option<(String, Vec<String>)> {
+        let list = crate::wmstate::modes();
+        if !list.is_empty() {
+            let (active, source, until) = match self.streamed() {
+                Some(m) => (m.active, m.source, m.until),
+                None => (
+                    list.iter()
+                        .find(|m| m.active)
+                        .map(|m| m.name.clone())
+                        .unwrap_or_else(|| "normal".into()),
+                    "manual".to_string(),
+                    None,
+                ),
+            };
+            let label = list
+                .iter()
+                .find(|m| m.name == active)
+                .map(|m| {
+                    if m.label.is_empty() {
+                        m.name.clone()
+                    } else {
+                        m.label.clone()
+                    }
+                })
+                .unwrap_or_else(|| active.clone());
+            let mut lines = vec![if active == "normal" {
+                "Normal: no mode is on".to_string()
+            } else {
+                format!("{label}, {}", crate::wmstate::describe_source(&source))
+            }];
+            if let Some(until) = until.filter(|u| *u > unix_now()) {
+                lines.push(format!("{} min left", minutes_left(until, unix_now())));
+            }
+            return Some(("Mode".into(), lines));
+        }
         if status::studio_on() {
             let mut lines = vec![
                 "Studio mode is on".to_string(),
@@ -836,6 +1153,36 @@ impl Module for WorkMode {
                 ],
             )),
         }
+    }
+    fn actions(&mut self) -> Vec<Action> {
+        let list = crate::wmstate::cached_modes();
+        let Some(niructl) = crate::wmstate::niructl() else {
+            return Vec::new();
+        };
+        if list.is_empty() {
+            return Vec::new();
+        }
+        let (active, source) = match self.streamed() {
+            Some(m) => (m.active, m.source),
+            None => (
+                list.iter()
+                    .find(|m| m.active)
+                    .map(|m| m.name.clone())
+                    .unwrap_or_else(|| "normal".into()),
+                "manual".into(),
+            ),
+        };
+        let program = niructl.to_string_lossy().to_string();
+        mode_rows(&list, &active, &source)
+            .into_iter()
+            .map(|(label, args)| match args {
+                Some(args) => {
+                    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+                    Action::run(label, "mode-set", &program, &args)
+                }
+                None => Action::from_control(label, None),
+            })
+            .collect()
     }
 }
 
@@ -3718,6 +4065,7 @@ pub fn screen_module(
         "layout" => Some(Box::new(LayoutMode {
             icons,
             value: layout,
+            screen,
         })),
         _ => None,
     }
@@ -3751,7 +4099,10 @@ pub fn build(
                     out.push(module);
                 }
             }
-            "mode" => out.push(Box::new(WorkMode { icons })),
+            "mode" => out.push(Box::new(WorkMode {
+                icons,
+                hide_normal: cfg.mode_visibility == "active",
+            })),
             "rootname" => out.push(Box::new(RootName)),
             "tasks" => out.push(Box::new(Tasks { active: 0 })),
             "quicksettings" => out.push(Box::new(QuickSettings { icons })),
@@ -3848,8 +4199,9 @@ pub fn build(
                 longitude: full.weather_longitude,
                 icons,
             })),
-            // `workspaces` is drawn separately, not as a text module.
-            "workspaces" => {}
+            // `workspaces` and the tab row are drawn separately, not as
+            // text modules.
+            "workspaces" | "tabs" => {}
             other => eprintln!("nirubar: unknown module {other:?} in [bar] modules"),
         }
     }
@@ -4068,6 +4420,80 @@ mod tests {
         assert_eq!(Tasks::state_icon("completed"), "✓");
     }
 
+    fn layout_list() -> Vec<crate::wmstate::LayoutEntry> {
+        [
+            ("tile", "Tile", "Super+T", "T"),
+            ("scroll", "Scroll", "Super+S", "S"),
+        ]
+        .iter()
+        .map(|(n, l, k, i)| crate::wmstate::LayoutEntry {
+            name: n.to_string(),
+            label: l.to_string(),
+            key: k.to_string(),
+            icon: i.to_string(),
+            description: String::new(),
+        })
+        .collect()
+    }
+
+    #[test]
+    fn the_layout_quick_list_marks_the_current_one() {
+        let rows = layout_rows(&layout_list(), "tile", None);
+        assert_eq!(rows.len(), 2, "no column rows outside scroll");
+        assert_eq!(rows[0].0, "● T Tile    Super+T");
+        assert_eq!(rows[1].0, "○ S Scroll  Super+S");
+        assert_eq!(rows[1].1, ["layout", "set", "scroll"]);
+    }
+
+    #[test]
+    fn scroll_adds_width_presets_and_columns() {
+        let rows = layout_rows(&layout_list(), "scroll", Some("1/2"));
+        let labels: Vec<&str> = rows.iter().map(|r| r.0.as_str()).collect();
+        assert!(labels.contains(&"● Column width: 1/2"));
+        assert!(labels.contains(&"○ Column width: full"));
+        assert!(labels.contains(&"Two columns"));
+        let full = rows.iter().find(|r| r.0.contains("full")).unwrap();
+        assert_eq!(full.1, ["layout", "scroll", "width", "full"]);
+        assert_eq!(layout_text("S", "scroll", Some("1/2"), ""), "S scroll 1/2");
+        assert_eq!(layout_text("T", "tile", None, "resize"), "T tile [resize]");
+        assert_eq!(layout_text("T", "", None, ""), "");
+    }
+
+    #[test]
+    fn the_mode_panel_lists_modes_minutes_and_normal() {
+        let entry = |n: &str, minutes: bool| crate::wmstate::ModeEntry {
+            name: n.into(),
+            label: n.into(),
+            icon: "I".into(),
+            description: format!("{n} things"),
+            active: false,
+            takes_minutes: minutes,
+        };
+        let list = vec![
+            entry("normal", false),
+            entry("focus", true),
+            entry("studio", false),
+        ];
+        let rows = mode_rows(&list, "studio", "auto:reaper");
+        let labels: Vec<&str> = rows.iter().map(|r| r.0.as_str()).collect();
+        assert_eq!(labels[0], "○ I focus   focus things");
+        assert!(labels.contains(&"      focus for 25 min"));
+        assert!(labels.contains(&"● I studio  studio things [auto (REAPER)]"));
+        let minutes = rows.iter().find(|r| r.0.contains("50 min")).unwrap();
+        assert_eq!(
+            minutes.1.as_deref().unwrap(),
+            ["mode", "set", "focus", "--minutes", "50"]
+        );
+        let back = rows.last().unwrap();
+        assert_eq!(back.0, "○ Back to normal");
+        assert_eq!(back.1.as_deref().unwrap(), ["mode", "clear"]);
+        // Already normal: the row is shown, marked, and does nothing.
+        let rows = mode_rows(&list, "normal", "manual");
+        assert_eq!(rows.last().unwrap().0, "● Back to normal");
+        assert!(rows.last().unwrap().1.is_none());
+        assert_eq!(minutes_left(1_000_061, 1_000_000), 2);
+    }
+
     #[test]
     fn every_module_in_the_example_config_is_known() {
         // A typo in the example would teach every user the same mistake.
@@ -4088,6 +4514,7 @@ mod tests {
                 matches!(
                     name,
                     "workspaces"
+                        | "tabs"
                         | "clock"
                         | "battery"
                         | "tailscale"

@@ -45,6 +45,7 @@ mod share;
 mod sni;
 mod sni_watcher;
 mod status;
+mod tabs;
 mod tailscale;
 mod timer;
 mod tray;
@@ -52,6 +53,7 @@ mod tz;
 mod updates;
 mod watch;
 mod weather;
+mod wmstate;
 
 use config::{Config, Result, Theme};
 use libc::{poll, pollfd as PollFd, read as libc_read, write as libc_write};
@@ -540,6 +542,8 @@ struct Bar {
     sni_menu: Option<SniMenu>,
     /// The slots listed by the open scratchpad panel, row by row.
     scratch_menu: Option<Vec<u8>>,
+    /// Hit boxes of the tab row in the last frame (empty when none is shown).
+    tab_slots: Vec<tabs::Slot>,
     modules: Vec<Box<dyn Module>>,
     layout_text: Arc<Mutex<String>>,
     workspaces: Workspaces,
@@ -641,6 +645,7 @@ struct OutputState {
     sni: Option<sni::Host>,
     sni_menu: Option<SniMenu>,
     scratch_menu: Option<Vec<u8>>,
+    tab_slots: Vec<tabs::Slot>,
     popup: Option<popup::Popup>,
     panel_actions: Vec<module::Action>,
     reopen: Option<(usize, std::time::Instant)>,
@@ -672,6 +677,7 @@ impl OutputState {
             sni: None,
             sni_menu: None,
             scratch_menu: None,
+            tab_slots: Vec::new(),
             popup: None,
             panel_actions: Vec::new(),
             reopen: None,
@@ -1008,6 +1014,7 @@ impl Bar {
             sni_hits: Vec::new(),
             sni_menu: None,
             scratch_menu: None,
+            tab_slots: Vec::new(),
             modules,
             layout_text: first.layout_text,
             rendered: Vec::new(),
@@ -1070,6 +1077,7 @@ impl Bar {
         swap(&mut self.sni, &mut state.sni);
         swap(&mut self.sni_menu, &mut state.sni_menu);
         swap(&mut self.scratch_menu, &mut state.scratch_menu);
+        swap(&mut self.tab_slots, &mut state.tab_slots);
         swap(&mut self.popup, &mut state.popup);
         swap(&mut self.panel_actions, &mut state.panel_actions);
         swap(&mut self.reopen, &mut state.reopen);
@@ -2141,7 +2149,10 @@ impl Bar {
         } else {
             String::new()
         };
-        if !title.is_empty() {
+        // The tab row of a monocle or deck workspace takes the title's place.
+        let tab_list = self.current_tabs();
+        self.tab_slots.clear();
+        if !title.is_empty() || !tab_list.is_empty() {
             let first_x = tray_x
                 .into_iter()
                 .chain(self.placed.iter().map(|p| p.x))
@@ -2166,8 +2177,12 @@ impl Bar {
                         border,
                     )?;
                 }
-                self.renderer
-                    .text(&self.c, self.gc, start, &title, muted, bg, end)?;
+                if tab_list.is_empty() {
+                    self.renderer
+                        .text(&self.c, self.gc, start, &title, muted, bg, end)?;
+                } else {
+                    self.draw_tabs(&tab_list, start, end, fg, muted, bg, border, accent)?;
+                }
             }
         }
 
@@ -2233,6 +2248,141 @@ impl Bar {
 
         self.c.flush()?;
         Ok(())
+    }
+
+    /// Whether the tab row is configured (`tabs` in `[bar] modules`).
+    fn tabs_enabled(&self) -> bool {
+        self.cfg.bar.modules.iter().any(|m| m == "tabs")
+            && !self
+                .cfg
+                .bar
+                .hidden_while_presenting("tabs", self.presenting)
+    }
+
+    /// The tabs of the workspace this window's screen shows, from NIRUWM's
+    /// event stream. Empty unless it is monocle or deck.
+    fn current_tabs(&self) -> Vec<wmstate::Tab> {
+        if !self.tabs_enabled() {
+            return Vec::new();
+        }
+        let name = self.monitor.as_ref().and_then(|m| m.name.clone());
+        wmstate::shared()
+            .lock()
+            .map(|s| s.tabs_for(name.as_deref()).to_vec())
+            .unwrap_or_default()
+    }
+
+    /// Draw the tab row in `start .. end`: the focused tab on the cell
+    /// colour of the active workspace with an accent line, the others in
+    /// the muted text colour, hairlines between them.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_tabs(
+        &mut self,
+        list: &[wmstate::Tab],
+        start: i16,
+        end: i16,
+        fg: u32,
+        muted: u32,
+        bg: u32,
+        border: u32,
+        accent: u32,
+    ) -> Result<()> {
+        let adv = self.renderer.advance.max(1);
+        let focused = list.iter().position(|t| t.focused).unwrap_or(0);
+        let slots = tabs::place(start, end, list.len(), focused, adv * 6, adv * 28);
+        let pad = adv;
+        for (n, slot) in slots.iter().enumerate() {
+            let tab = &list[slot.index];
+            let (colour, cell_bg) = if tab.focused {
+                (fg, border)
+            } else {
+                (muted, bg)
+            };
+            if tab.focused {
+                self.renderer.fill(
+                    &self.c,
+                    self.gc,
+                    Rectangle {
+                        x: slot.x,
+                        y: 0,
+                        width: slot.width.max(1) as u16,
+                        height: self.height,
+                    },
+                    border,
+                )?;
+                self.renderer.fill(
+                    &self.c,
+                    self.gc,
+                    Rectangle {
+                        x: slot.x,
+                        y: self.height as i16 - 2,
+                        width: slot.width.max(1) as u16,
+                        height: 2,
+                    },
+                    accent,
+                )?;
+            } else if n > 0 && !list[slots[n - 1].index].focused {
+                self.renderer.fill(
+                    &self.c,
+                    self.gc,
+                    Rectangle {
+                        x: slot.x,
+                        y: (self.height as i16) / 5,
+                        width: 1,
+                        height: (self.height / 2).max(4),
+                    },
+                    border,
+                )?;
+            }
+            let room = slot.width - pad * 2;
+            if room <= 0 {
+                continue;
+            }
+            let text = layout::clip(&tabs::label(&tab.title, &tab.class), room, |s| {
+                self.renderer.width(s)
+            });
+            self.renderer.text(
+                &self.c,
+                self.gc,
+                slot.x + pad,
+                &text,
+                colour,
+                cell_bg,
+                slot.x + slot.width - pad,
+            )?;
+        }
+        self.tab_slots = slots;
+        Ok(())
+    }
+
+    /// A button on the tab row: left focuses, middle closes, the wheel
+    /// moves between tabs. Returns false when `x` is not on a tab.
+    fn tab_button(&mut self, x: i16, button: u8) -> Result<bool> {
+        let Some(index) = tabs::hit(&self.tab_slots, x) else {
+            return Ok(false);
+        };
+        let list = self.current_tabs();
+        let target = match button {
+            1 | 2 => Some(index),
+            4 | 5 => {
+                let focused = list.iter().position(|t| t.focused).unwrap_or(index);
+                tabs::step(list.len(), focused, if button == 4 { -1 } else { 1 })
+            }
+            _ => None,
+        };
+        let Some(tab) = target.and_then(|i| list.get(i)) else {
+            return Ok(true);
+        };
+        self.close_popup()?;
+        let verb = if button == 2 { "close" } else { "focus" };
+        if let Some(niructl) = wmstate::niructl() {
+            let program = niructl.to_string_lossy().to_string();
+            let args = vec!["window".to_string(), verb.to_string(), tab.id.clone()];
+            if let Err(error) = self.helpers.spawn("tab", &program, &args) {
+                helpers::notify_failure(&error);
+            }
+        }
+        Ok(true)
     }
 
     /// Paint every window that changed. The shared modules render once for
@@ -2399,6 +2549,11 @@ impl Bar {
         } else {
             self.title_cache.clone()
         };
+        let tabs: Vec<(String, bool)> = self
+            .current_tabs()
+            .into_iter()
+            .map(|t| (tabs::label(&t.title, &t.class), t.focused))
+            .collect();
         let tray_width = self.tray.as_ref().map(|t| t.width()).unwrap_or(0);
         let sni_key = self
             .sni
@@ -2412,7 +2567,7 @@ impl Bar {
         // status, title and icon bytes take part so a tray change is painted
         // on the next idle tick.
         format!(
-            "{width}:{tray_width}:{sni_key}:{tag}:{occupied:?}:{urgent:?}:{modules:?}:{progress:?}:{title}",
+            "{width}:{tray_width}:{sni_key}:{tag}:{occupied:?}:{urgent:?}:{modules:?}:{progress:?}:{title}:{tabs:?}",
             width = self.width
         )
     }
@@ -2517,7 +2672,7 @@ impl Bar {
             .iter()
             .find(|p| p.contains(x))
             .and_then(|p| self.modules.get(p.index))
-            .is_some_and(|module| module.panel_on_right())
+            .is_some_and(|module| module.panel_on_right() || module.right_opens_panel())
     }
 
     /// Open the existing control view for a module that has one.
@@ -3177,7 +3332,23 @@ impl Bar {
         self.cfg = cfg;
         self.invalidate_all(true);
         self.select(back);
+        self.start_events();
         self.draw()
+    }
+
+    /// NIRUWM's event stream, for the modules that show its state. The root
+    /// properties keep working without it (an older NIRUWM). Started once,
+    /// and only when a module wants it.
+    fn start_events(&self) {
+        if self
+            .cfg
+            .bar
+            .modules
+            .iter()
+            .any(|m| matches!(m.as_str(), "tabs" | "layout" | "mode"))
+        {
+            wmstate::start();
+        }
     }
 
     fn run(&mut self) -> Result<()> {
@@ -3190,6 +3361,7 @@ impl Bar {
         // a blocking X read.
         let (read_fd, _write_fd) = install_exit_signal()?;
         let update_fd = update_pipe().ok_or("cannot create source wake pipe")?.0;
+        self.start_events();
         self.draw()?;
         loop {
             // Sleep until X has work, but never longer than a second while a
@@ -3542,6 +3714,13 @@ impl Bar {
                         }
                         return Ok(false);
                     }
+                }
+                // The tab row: focus, close, or move with the wheel.
+                if matches!(e.detail, 1 | 2 | 4 | 5)
+                    && e.event_x >= 0
+                    && self.tab_button(e.event_x, e.detail)?
+                {
+                    return Ok(false);
                 }
                 // The wheel over the workspaces moves to the next or the
                 // previous one, round the end.
