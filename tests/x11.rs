@@ -1352,7 +1352,9 @@ fn the_mode_module_shows_studio_mode_from_the_root_property() {
     std::fs::create_dir_all(directory.join("niruwm")).unwrap();
     std::fs::write(
         directory.join("niruwm/config.toml"),
-        "theme = \"niru-noir\"\n[bar]\nmodules = [\"mode\"]\ntray = false\npopup_timeout_seconds = 0\n",
+        // `mode_visibility = "active"`: the icon is hidden while normal, as
+        // the module was before 0.40, so an empty bar means no mode.
+        "theme = \"niru-noir\"\n[bar]\nmodules = [\"mode\"]\ntray = false\npopup_timeout_seconds = 0\nmode_visibility = \"active\"\n",
     )
     .unwrap();
     let (c, screen) = x11rb::connect(None).unwrap();
@@ -1374,6 +1376,8 @@ fn the_mode_module_shows_studio_mode_from_the_root_property() {
         Command::new(env!("CARGO_BIN_EXE_nirubar"))
             .env("XDG_CONFIG_HOME", &directory)
             .env("XDG_STATE_HOME", directory.join("state"))
+            // The root-property path (an older NIRUWM, or none).
+            .env("NIRUBAR_NO_SUBSCRIBE", "1")
             .spawn()
             .unwrap(),
     );
