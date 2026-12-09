@@ -21,6 +21,11 @@ Earlier releases are described in their release notes and commit messages.
   (`[bar] mode_visibility = "active"` hides it while normal). Its panel lists
   every mode from `niructl mode list --json` with its source (`auto (REAPER)`),
   minute choices for timed modes, and Back to normal.
+- Fast wheel scrolling on the tab row and the layout module never drops a
+  step: clicks that arrive while the last request still runs are added up
+  and sent as one, as the volume module does. Tab steps count from the tab
+  last asked for, so a focus the window manager has not reported yet is not
+  counted twice.
 - `tests/subscribe.sh` (fake `niructl`, in CI) and `tests/niruwm-e2e.sh`
   (a real NIRUWM 0.43 build) check the stream end to end. Idle cost under
   NIRUWM 0.43: no wake-ups; the bar's RSS grows from 6.1 to 6.5 MB, plus one

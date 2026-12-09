@@ -55,6 +55,17 @@ pub fn step(count: usize, focused: usize, delta: i32) -> Option<usize> {
     Some(((focused as i64 + delta as i64).rem_euclid(n)) as usize)
 }
 
+/// Where `delta` wheel steps lead. They count from the tab the bar asked
+/// to focus last (`last`, while it is still listed), not the focused one:
+/// the window manager may not have reported that focus yet, and steps
+/// counted from the old focus would be lost.
+pub fn wheel_target(ids: &[&str], focused: usize, last: Option<&str>, delta: i32) -> Option<usize> {
+    let base = last
+        .and_then(|id| ids.iter().position(|candidate| *candidate == id))
+        .unwrap_or(focused);
+    step(ids.len(), base, delta)
+}
+
 /// A tab's label: the window title, or its class when it has none.
 pub fn label(title: &str, class: &str) -> String {
     let title = title.trim();
@@ -129,6 +140,18 @@ mod tests {
         assert_eq!(step(3, 2, 1), Some(0));
         assert_eq!(step(3, 0, -1), Some(2));
         assert_eq!(step(0, 0, 1), None);
+    }
+
+    #[test]
+    fn summed_wheel_steps_count_from_the_last_request() {
+        let ids = ["a", "b", "c"];
+        assert_eq!(wheel_target(&ids, 0, None, 1), Some(1));
+        // b was asked for but the focus still says a: two more steps reach a.
+        assert_eq!(wheel_target(&ids, 0, Some("b"), 2), Some(0));
+        assert_eq!(wheel_target(&ids, 0, Some("b"), -1), Some(0));
+        // A closed window is no base any more.
+        assert_eq!(wheel_target(&ids, 2, Some("gone"), 1), Some(0));
+        assert_eq!(wheel_target(&[], 0, None, 1), None);
     }
 
     #[test]

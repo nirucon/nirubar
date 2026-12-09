@@ -592,6 +592,12 @@ struct Bar {
     reopen: Option<(usize, std::time::Instant)>,
     /// Scroll steps that arrived while the last one still ran, per module.
     pending_steps: HashMap<usize, i32>,
+    /// Wheel steps on the tab row that arrived while the last focus request
+    /// still ran: (window index, summed steps).
+    pending_tab: Option<(usize, i32)>,
+    /// The tab the bar asked to focus last, and when: the base for the next
+    /// wheel step until the window manager has reported it.
+    tab_requested: Option<(String, std::time::Instant)>,
     /// When every module was last rendered. Between those renders a frame
     /// for a moving title renders only the modules that move.
     full_render_at: std::time::Instant,
@@ -1040,6 +1046,8 @@ impl Bar {
             panel_actions: Vec::new(),
             reopen: None,
             pending_steps: HashMap::new(),
+            pending_tab: None,
+            tab_requested: None,
             full_render_at: std::time::Instant::now(),
             next_full: std::time::Instant::now(),
             watcher,
@@ -2384,28 +2392,60 @@ impl Bar {
         let Some(index) = tabs::hit(&self.tab_slots, x) else {
             return Ok(false);
         };
-        let list = self.current_tabs();
-        let target = match button {
-            1 | 2 => Some(index),
-            4 | 5 => {
-                let focused = list.iter().position(|t| t.focused).unwrap_or(index);
-                tabs::step(list.len(), focused, if button == 4 { -1 } else { 1 })
+        self.close_popup()?;
+        if matches!(button, 4 | 5) {
+            let delta = if button == 4 { -1 } else { 1 };
+            for failure in self.helpers.reap() {
+                helpers::notify_failure(&failure);
             }
-            _ => None,
-        };
-        let Some(tab) = target.and_then(|i| list.get(i)) else {
+            if self.helpers.running("tab") {
+                // Added up and sent as one request when this one is done.
+                let sum = self.pending_tab.map_or(0, |(_, d)| d) + delta;
+                self.pending_tab = Some((self.cur, sum));
+            } else {
+                self.tab_step(delta);
+            }
+            return Ok(true);
+        }
+        let list = self.current_tabs();
+        let Some(tab) = list.get(index) else {
             return Ok(true);
         };
-        self.close_popup()?;
         let verb = if button == 2 { "close" } else { "focus" };
+        let id = tab.id.clone();
+        if verb == "focus" {
+            self.tab_requested = Some((id.clone(), std::time::Instant::now()));
+        }
+        self.tab_command(verb, id);
+        Ok(true)
+    }
+
+    /// `delta` wheel steps on this window's tab row, as one focus request.
+    fn tab_step(&mut self, delta: i32) {
+        let list = self.current_tabs();
+        let ids: Vec<&str> = list.iter().map(|t| t.id.as_str()).collect();
+        let focused = list.iter().position(|t| t.focused).unwrap_or(0);
+        let last = self
+            .tab_requested
+            .as_ref()
+            .filter(|(_, at)| at.elapsed() < std::time::Duration::from_secs(2))
+            .map(|(id, _)| id.as_str());
+        let Some(target) = tabs::wheel_target(&ids, focused, last, delta) else {
+            return;
+        };
+        let id = list[target].id.clone();
+        self.tab_requested = Some((id.clone(), std::time::Instant::now()));
+        self.tab_command("focus", id);
+    }
+
+    fn tab_command(&mut self, verb: &str, id: String) {
         if let Some(niructl) = wmstate::niructl() {
             let program = niructl.to_string_lossy().to_string();
-            let args = vec!["window".to_string(), verb.to_string(), tab.id.clone()];
+            let args = vec!["window".to_string(), verb.to_string(), id];
             if let Err(error) = self.helpers.spawn("tab", &program, &args) {
                 helpers::notify_failure(&error);
             }
         }
-        Ok(true)
     }
 
     /// Paint every window that changed. The shared modules render once for
@@ -3194,11 +3234,25 @@ impl Bar {
     /// Scroll steps that waited for the previous command: one command for
     /// all of them, as soon as that one has finished.
     fn flush_steps(&mut self) -> Result<()> {
-        if self.pending_steps.is_empty() {
+        if self.pending_steps.is_empty() && self.pending_tab.is_none() {
             return Ok(());
         }
         for failure in self.helpers.reap() {
             helpers::notify_failure(&failure);
+        }
+        if let Some((window, delta)) = self.pending_tab {
+            if !self.helpers.running("tab") {
+                self.pending_tab = None;
+                let back = self.cur;
+                if window < self.outputs() {
+                    self.select(window);
+                    self.tab_step(delta);
+                    self.select(back);
+                }
+            }
+        }
+        if self.pending_steps.is_empty() {
+            return Ok(());
         }
         let ready: Vec<(usize, i32)> = self
             .pending_steps
@@ -3441,7 +3495,7 @@ impl Bar {
                         due = due.min(self.files_checked + every);
                     }
                     let idle = millis_until(now, due);
-                    let timeout = if !self.pending_steps.is_empty() {
+                    let timeout = if !self.pending_steps.is_empty() || self.pending_tab.is_some() {
                         40.min(idle)
                     } else if reopen {
                         100.min(idle)

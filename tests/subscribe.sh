@@ -50,6 +50,10 @@ JSON
 cat > "$T/bin/niructl" <<'EOF'
 #!/bin/sh
 printf '%s\n' "$*" >> "$NIRUCTL_LOG"
+# A slow window manager: the wheel steps that come meanwhile must add up.
+if [ -e "$FAKE_DIR/slow" ]; then
+  case "$1 $2" in "layout next"|"layout prev"|"window focus") sleep 0.5 ;; esac
+fi
 case "$1" in
   subscribe)
     if [ -n "${FAKE_OLD:-}" ]; then
@@ -117,8 +121,28 @@ x=$(centre tab2); click "$x" 2
 wait_for 'grep -q "^window close 0xa3$" "$NIRUCTL_LOG"' 3 || fail "middle click did not close tab 2"
 sleep 0.3
 x=$(centre tab0); click "$x" 5
-wait_for 'grep -c "^window focus 0xa2$" "$NIRUCTL_LOG" | grep -q 2' 3 || fail "wheel down did not move to the next tab"
+# The fake never reports the new focus: the step counts from the tab asked
+# for last (0xa2), not from the stale focus.
+wait_for 'grep -q "^window focus 0xa3$" "$NIRUCTL_LOG"' 3 || fail "wheel down did not move to the next tab"
 ok "tabs: click focuses, middle closes, wheel moves"
+
+# Fast wheel clicks while the focus request still runs are added up: three
+# clicks from tab 0 are one request for tab 1, then one for 1 + 2 = tab 0.
+event '{"event":"tabs","monitor":0,"workspace":0,"windows":[{"id":"0xa1","class":"kitty","title":"shell","focused":true},{"id":"0xa2","class":"Helium","title":"web","focused":false},{"id":"0xa3","class":"nirufm","title":"files","focused":false}]}'
+sleep 2.2
+touch "$T/slow"
+before=$(wc -l < "$NIRUCTL_LOG")
+x=$(centre tab0); xdotool mousemove "$x" 5 click --repeat 3 --delay 40 5
+sleep 1.6
+got=$(tail -n +"$((before + 1))" "$NIRUCTL_LOG" | grep '^window focus' | tr '\n' ' ')
+[ "$got" = "window focus 0xa2 window focus 0xa1 " ] || fail "tab wheel steps: $got"
+before=$(wc -l < "$NIRUCTL_LOG")
+x=$(centre layout); xdotool mousemove "$x" 5 click --repeat 3 --delay 40 5
+sleep 1.8
+n=$(tail -n +"$((before + 1))" "$NIRUCTL_LOG" | grep -c '^layout next$' || :)
+[ "$n" -eq 3 ] || fail "three fast wheel steps on layout ran layout next $n times"
+rm "$T/slow"
+ok "fast wheel steps on tabs and layout add up, none dropped"
 
 event '{"event":"tabs","monitor":0,"workspace":0,"windows":[]}'
 wait_for '! hits | grep -q " tab0@"' 3 || fail "the tab row stayed after an empty list"

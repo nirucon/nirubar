@@ -810,6 +810,27 @@ pub fn layout_rows(
     rows
 }
 
+/// `delta` wheel steps on the layout module as one command: up (positive)
+/// is the previous layout, down the next, each step one `niructl layout
+/// prev|next` in a row, at most 20.
+pub fn layout_step_command(niructl: &str, delta: i32) -> (String, Vec<String>) {
+    let verb = if delta > 0 { "prev" } else { "next" };
+    let count = delta.unsigned_abs().min(20);
+    (
+        "sh".to_string(),
+        vec![
+            "-c".into(),
+            "n=$1; shift; i=0; while [ \"$i\" -lt \"$n\" ]; do \"$@\" || exit; i=$((i + 1)); done"
+                .into(),
+            "nirubar-layout-step".into(),
+            count.to_string(),
+            niructl.to_string(),
+            "layout".into(),
+            verb.into(),
+        ],
+    )
+}
+
 impl Module for LayoutMode {
     fn name(&self) -> &'static str {
         "layout"
@@ -847,6 +868,15 @@ impl Module for LayoutMode {
     }
     fn right_opens_panel(&self) -> bool {
         crate::wmstate::find_in_path("nirulayout").is_none()
+    }
+    /// Wheel clicks that arrive while the last layout change still runs are
+    /// added up (by the bar) and applied here as one command.
+    fn step(&mut self, delta: i32) -> Option<Control> {
+        let niructl = crate::wmstate::niructl()?;
+        Some(Control::run(
+            "layout-step",
+            Some(layout_step_command(&niructl.to_string_lossy(), delta)),
+        ))
     }
     fn popup(&mut self) -> Option<(String, Vec<String>)> {
         let current = self.current();
@@ -4434,6 +4464,31 @@ mod tests {
             description: String::new(),
         })
         .collect()
+    }
+
+    #[test]
+    fn wheel_steps_on_layout_are_summed_into_one_command() {
+        let (program, args) = layout_step_command("/bin/niructl", -3);
+        assert_eq!(program, "sh");
+        assert_eq!(args[3..], ["3", "/bin/niructl", "layout", "next"]);
+        let (_, args) = layout_step_command("niructl", 2);
+        assert_eq!(args[3..], ["2", "niructl", "layout", "prev"]);
+        assert_eq!(layout_step_command("niructl", 99).1[3], "20");
+        // The script runs the command that many times.
+        let dir = std::env::temp_dir().join(format!("nirubar-step-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("log");
+        let fake = dir.join("niructl");
+        std::fs::write(&fake, format!("#!/bin/sh\necho \"$*\" >> {}\n", log.display())).unwrap();
+        std::fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
+        let (program, args) = layout_step_command(&fake.to_string_lossy(), -3);
+        assert!(std::process::Command::new(program).args(&args).status().unwrap().success());
+        assert_eq!(
+            std::fs::read_to_string(&log).unwrap(),
+            "layout next\nlayout next\nlayout next\n"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
