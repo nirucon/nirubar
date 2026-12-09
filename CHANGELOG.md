@@ -11,6 +11,9 @@ Earlier releases are described in their release notes and commit messages.
   host, also those with only Font Awesome 4 and no Nerd Font. The
   per-layout Material glyphs are opt-in with `[bar] layout_icon =
   "per-layout"`, and fall back to the classic icon where no font has them.
+- The Bluetooth off and connected icons are Font Awesome 4 glyphs (they were
+  Material glyphs a Font Awesome 4 host lacks); a test keeps every default
+  bar glyph in the Font Awesome 4 range.
 - A layout or mode glyph no font has now falls back to the classic layout
   or mode icon (clock) in the bar, the layout quick list and the mode panel,
   never to a lone letter.

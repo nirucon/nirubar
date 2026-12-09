@@ -12,7 +12,7 @@ use std::path::Path;
 ///
 /// The fallback matters on a clean install where the preferred font is
 /// missing: a missing glyph renders as a blank box, which is worse than text.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct Icons {
     pub battery_full: &'static str,
     pub battery_high: &'static str,
@@ -128,8 +128,8 @@ impl Icons {
             layout: "\u{f009}",  // nf-fa-th-large
             microphone: "\u{f130}", // nf-fa-microphone
             bluetooth: "\u{f293}", // nf-fa-bluetooth
-            bluetooth_off: "\u{f00b2}", // nf-md-bluetooth_off
-            bluetooth_connected: "\u{f00b1}", // nf-md-bluetooth_connect
+            bluetooth_off: "\u{f294}", // nf-fa-bluetooth_b (Font Awesome 4)
+            bluetooth_connected: "\u{f293}", // nf-fa-bluetooth
             tailscale: "\u{f0e8}", // nf-fa-sitemap (mesh)
             quicksettings: "\u{f013}", // nf-fa-cog
             agent: "\u{f17b}",   // nf-fa-android: a small friendly robot
@@ -845,6 +845,33 @@ fn default_route_from(v4: &str, v6: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    /// Every default glyph of the bar is a Font Awesome 4 glyph
+    /// (U+F000..U+F2E0): it draws on a host with only Font Awesome 4 and in
+    /// every Nerd Font, never as a box or a letter.
+    #[test]
+    fn every_default_glyph_is_font_awesome_4() {
+        let icons = format!("{:?}", super::Icons::nerd());
+        // Debug may print a private-use glyph raw or as `\u{f009}`: take both.
+        let mut glyphs: Vec<char> = icons
+            .chars()
+            .filter(|c| ('\u{e000}'..='\u{10ffff}').contains(c))
+            .collect();
+        for part in icons.split("\\u{").skip(1) {
+            let hex: String = part.chars().take_while(|c| *c != '}').collect();
+            glyphs.extend(u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32));
+        }
+        assert!(glyphs.contains(&'\u{f009}'), "{icons}");
+        glyphs.extend(crate::module::LAYOUT_GLYPH.chars());
+        glyphs.extend(crate::module::MODE_GLYPH.chars());
+        for g in glyphs {
+            assert!(
+                (0xf000..=0xf2e0).contains(&u32::from(g)),
+                "U+{:X} is not a Font Awesome 4 glyph",
+                u32::from(g)
+            );
+        }
+    }
+
     use super::*;
 
     #[test]
