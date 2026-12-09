@@ -21,6 +21,10 @@ Earlier releases are described in their release notes and commit messages.
   (`[bar] mode_visibility = "active"` hides it while normal). Its panel lists
   every mode from `niructl mode list --json` with its source (`auto (REAPER)`),
   minute choices for timed modes, and Back to normal.
+- `tests/subscribe.sh` (fake `niructl`, in CI) and `tests/niruwm-e2e.sh`
+  (a real NIRUWM 0.43 build) check the stream end to end. Idle cost under
+  NIRUWM 0.43: no wake-ups; the bar's RSS grows from 6.1 to 6.5 MB, plus one
+  `niructl subscribe` child (4.7 MB RSS, no wake-ups).
 
 ## 0.39.2 (2026-12-08)
 

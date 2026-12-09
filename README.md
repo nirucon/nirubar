@@ -311,18 +311,21 @@ private Xvfb, the real PipeWire session), CPU of both bars together:
 | RSS per bar | 9.4 MB | 9.0 to 9.4 MB |
 
 Since 0.40.0 the `tabs`, `layout` and `mode` modules follow NIRUWM's
-`niructl subscribe` event stream (one blocked reader thread, no timer). Idle
-over 30 s in a private Xvfb on othala, same five modules:
+`niructl subscribe` event stream (one blocked reader thread, no timer).
+Idle over 30 s under NIRUWM 0.43 in a private Xvfb on othala, a monocle
+workspace with a tab row, same five modules:
 
 | | 0.39.2 | 0.40.0 |
 | --- | --- | --- |
-| Context switches, all threads | 0 to 3 | 0 to 3 |
+| Context switches, all bar threads | 0 | 0 |
 | CPU ticks | 0 | 0 |
-| RSS of the bar | 6.2 MB | 6.7 MB, plus one `niructl subscribe` child |
+| RSS of the bar | 6.1 MB | 6.5 MB |
+| `niructl subscribe` child | none | 0 wake-ups, 4.7 MB RSS |
 
 `tests/subscribe.sh PATH/TO/nirubar` checks the stream end to end with a fake
 `niructl`: tabs, clicks, the layout and mode panels, reconnecting, and an older
-NIRUWM without `subscribe`.
+NIRUWM without `subscribe`. `tests/niruwm-e2e.sh PATH/TO/nirubar NIRUWM_DIR`
+runs the same against a real NIRUWM 0.43 build, `niructl restart-wm` included.
 
 `tests/xvfb.sh PATH/TO/nirubar` checks this end to end with a fake `pw-dump`:
 two bars, one reader, volume, mute and default-device events on both, the

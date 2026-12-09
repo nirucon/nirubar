@@ -119,6 +119,9 @@ impl State {
                 if let Some(ws) = value.get("workspace").and_then(Value::as_u64) {
                     self.workspaces.insert(monitor, ws);
                 }
+                if let Some(name) = value.get("name").and_then(Value::as_str) {
+                    self.names.insert(monitor, name.to_string());
+                }
                 if let Some(name) = value.get("layout").and_then(Value::as_str) {
                     let entry = self.layouts.entry(monitor).or_insert_with(|| Layout {
                         layout: String::new(),
@@ -176,7 +179,6 @@ impl State {
         self.names.clear();
         self.layouts.clear();
         self.workspaces.clear();
-        // Tabs come in their own events after the snapshot.
         self.tabs.clear();
         let state = value.get("state");
         let monitors = state
@@ -196,6 +198,11 @@ impl State {
             }
             if let Some(layout) = parse_layout(m) {
                 self.layouts.insert(index, layout);
+            }
+            // NIRUWM 0.43 puts each screen's tabs in the snapshot too.
+            let tabs = parse_tabs(m.get("tabs"));
+            if !tabs.is_empty() {
+                self.tabs.insert(index, tabs);
             }
         }
         if let Some(mode) = state.and_then(|s| s.get("mode")).filter(|m| m.is_object()) {
@@ -629,6 +636,16 @@ mod tests {
         assert!(!s.apply(r#"{"event":"tabs","monitor":1,"workspace":11,"windows":[{"id":"0x1","class":"kitty","title":"ab","focused":false},{"id":"0x2","class":"Helium","title":"Docs","focused":true}]}"#));
         assert!(s.apply(r#"{"event":"tabs","monitor":1,"workspace":11,"windows":[]}"#));
         assert!(s.tabs_for(Some("HDMI-1")).is_empty());
+    }
+
+    #[test]
+    fn hello_carries_the_tabs_of_each_screen() {
+        let mut s = State::default();
+        s.apply(r#"{"event":"hello","version":1,"state":{"monitors":[{"index":0,"name":"eDP-1","workspace":0,"layout":"deck","master_ratio":0.55,"master_count":1,"scroll":null,"focused":true,"tabs":[{"id":"0x1","class":"kitty","title":"t","focused":true,"visible":true}]}],"focused":"0x1","focused_monitor":0,"mode":{"active":"normal","source":"manual","until":null,"available":["normal"]},"windows":[],"marks":{}}}"#);
+        assert_eq!(s.tabs_for(Some("eDP-1")).len(), 1);
+        assert!(s.layout_for(Some("eDP-1")).unwrap().column_width.is_none());
+        s.apply(r#"{"event":"workspace","monitor":1,"workspace":10,"layout":"tile","name":"HDMI-1","focused":true}"#);
+        assert_eq!(s.index_of(Some("HDMI-1")), 1);
     }
 
     #[test]
