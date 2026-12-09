@@ -2,6 +2,16 @@
 
 Earlier releases are described in their release notes and commit messages.
 
+## 0.41.3 (2026-12-09)
+
+### Fixed
+
+- Panels with icons (the layout list, the mode panel and others) no longer
+  draw a wide Font Awesome glyph over the start of its label. A leading icon
+  gets a column as wide as the widest icon in the panel, measured on the font
+  that draws it, and the labels start after that column, so they line up
+  and never touch the icon. A mode's minute rows stay under its label.
+
 ## 0.41.2 (2026-12-09)
 
 ### Changed

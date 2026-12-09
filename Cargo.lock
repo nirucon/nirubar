@@ -434,7 +434,7 @@ dependencies = [
 
 [[package]]
 name = "nirubar"
-version = "0.41.2"
+version = "0.41.3"
 dependencies = [
  "chrono",
  "futures-lite",

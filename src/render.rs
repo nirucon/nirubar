@@ -361,8 +361,7 @@ impl Renderer {
     /// width is measured on the installed font, so it holds for any Nerd Font
     /// version and on every distribution.
     pub fn cells(&self, ch: char) -> i16 {
-        let icon = matches!(u32::from(ch), 0xE000..=0xF8FF | 0xF0000..=0x10FFFD);
-        if !icon {
+        if !is_icon(ch) {
             return 1;
         }
         if let Some(n) = self.icon_cells.borrow().get(&ch) {
@@ -386,6 +385,36 @@ impl Renderer {
             self.icon_cells.borrow_mut().insert(ch, n);
         }
         n
+    }
+
+    /// Pixels an icon really takes: its font's advance or its ink,
+    /// whichever is wider, never less than one cell. Measured on the font
+    /// that draws it, so a wide Font Awesome glyph gets its full width and a
+    /// label placed after it never overlaps it.
+    pub fn icon_advance(&self, ch: char) -> i16 {
+        let size = self.size;
+        let measure = |t: &mut Text| t.advance(ch, size).max(t.ink_width(ch, size));
+        let px = self
+            .with_extra(ch, measure)
+            .unwrap_or_else(|| measure(&mut self.text.borrow_mut()));
+        (px.ceil() as i16).max(self.advance)
+    }
+
+    /// Draw one icon centred in a column `width` pixels wide at `x`, with
+    /// its baseline at `baseline` (popup rows).
+    #[allow(clippy::too_many_arguments)]
+    pub fn icon_in(
+        &mut self,
+        c: &RustConnection,
+        gc: Gcontext,
+        x: i16,
+        width: i16,
+        baseline: i16,
+        ch: char,
+        colour: u32,
+        background: u32,
+    ) -> Result<()> {
+        self.glyph(c, gc, ch, x, Some(width), baseline, colour, background)
     }
 
     /// Paint the whole bar background.
@@ -764,6 +793,12 @@ struct Mask<'a> {
     y: i16,
     /// One coverage byte per pixel, row-major.
     coverage: &'a [u8],
+}
+
+/// True for an icon character: the Private Use Areas Nerd Fonts and Font
+/// Awesome draw their glyphs in.
+pub fn is_icon(ch: char) -> bool {
+    matches!(u32::from(ch), 0xE000..=0xF8FF | 0xF0000..=0x10FFFD)
 }
 
 /// Two cells for an icon whose ink is more than a tenth wider than a cell.

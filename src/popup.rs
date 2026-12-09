@@ -326,11 +326,31 @@ impl Popup {
         self.advance.set(advance);
         renderer.line(c, self.gc, 14, row(0), &title.to_uppercase(), fg, bg)?;
         {
+            // Lines with marks, bullets or links keep their cell columns.
+            let plain = |i: usize| {
+                !self.decor.marks.iter().any(|m| m.line == i)
+                    && !self.decor.bullets.iter().any(|b| b.line == i)
+                    && !self.decor.links.iter().any(|l| l.line == i)
+            };
+            let column = icon_column(
+                lines
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| plain(*i))
+                    .map(|(_, l)| l.as_str()),
+                advance,
+                |ch| renderer.icon_advance(ch),
+            );
             for (i, line) in lines.iter().enumerate() {
                 if line.is_empty() {
                     continue;
                 }
-                renderer.line(c, self.gc, 14, row(i as i16 + 1), line, muted, bg)?;
+                let baseline = row(i as i16 + 1);
+                if plain(i) {
+                    draw_row(&mut renderer, c, self.gc, baseline, line, column, muted, bg)?;
+                } else {
+                    renderer.line(c, self.gc, 14, baseline, line, muted, bg)?;
+                }
             }
             let cell_x = |col: usize| 14i16.saturating_add((col as i16).saturating_mul(advance));
             let dot = ((font_size / 4.0).round() as u16).clamp(3, 6);
@@ -394,17 +414,26 @@ impl Popup {
         }
         if !self.actions.is_empty() {
             let first = self.first_action_row(lines.len());
+            // A leading icon gets a column as wide as the widest icon in the
+            // menu, so a wide Font Awesome glyph never runs into its label.
+            let column = icon_column(
+                self.actions.iter().map(|a| a.label.as_str()),
+                advance,
+                |ch| renderer.icon_advance(ch),
+            );
             for (i, action) in self.actions.iter().enumerate() {
                 if action.separator || action.label.is_empty() {
                     continue;
                 }
                 let colour = if action.enabled { fg } else { muted };
-                renderer.line(
+                let baseline = row(first + i as i16);
+                draw_row(
+                    &mut renderer,
                     c,
                     self.gc,
-                    14,
-                    row(first + i as i16),
+                    baseline,
                     &action.label,
+                    column,
                     colour,
                     bg,
                 )?;
@@ -687,10 +716,161 @@ fn month_name(m: u32) -> &'static str {
     NAMES.get(m as usize - 1).copied().unwrap_or("")
 }
 
+/// Draw one panel row at the panel's left margin: a leading icon centred in
+/// the icon column and its label after the column (see [`split_icon`]), an
+/// indented row moved along with the labels, any other row as it is.
+#[allow(clippy::too_many_arguments)]
+fn draw_row(
+    renderer: &mut Renderer,
+    c: &RustConnection,
+    gc: Gcontext,
+    baseline: i16,
+    text: &str,
+    column: i16,
+    colour: u32,
+    background: u32,
+) -> Result<()> {
+    const LEFT: i16 = 14;
+    let advance = renderer.width("M").max(1);
+    let Some(parts) = split_icon(text) else {
+        let x = continuation_x(LEFT, text, advance, column);
+        return renderer.line(c, gc, x, baseline, text, colour, background);
+    };
+    let (icon_x, label_x) = icon_row_x(LEFT, &parts, advance, column);
+    renderer.line(c, gc, LEFT, baseline, parts.prefix, colour, background)?;
+    renderer.icon_in(
+        c, gc, icon_x, column, baseline, parts.icon, colour, background,
+    )?;
+    renderer.line(c, gc, label_x, baseline, parts.label, colour, background)
+}
+
+/// An action row with a leading icon: the text before it (the chosen
+/// marker), the icon, and the label after it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IconRow<'a> {
+    pub prefix: &'a str,
+    pub icon: char,
+    pub label: &'a str,
+}
+
+/// Split a row whose icon is among its first three characters and stands
+/// alone (a space or nothing after it), such as `● <icon> Tile  [Super+T]`.
+pub fn split_icon(row: &str) -> Option<IconRow<'_>> {
+    let (at, icon) = row
+        .char_indices()
+        .take(3)
+        .find(|(_, ch)| crate::render::is_icon(*ch))?;
+    let rest = &row[at + icon.len_utf8()..];
+    if !(rest.is_empty() || rest.starts_with(' ')) {
+        return None;
+    }
+    Some(IconRow {
+        prefix: &row[..at],
+        icon,
+        label: rest.strip_prefix(' ').unwrap_or(rest),
+    })
+}
+
+/// Width of a menu's icon column: the widest measured advance of the
+/// icons its rows start with, never less than one cell.
+pub fn icon_column<'a>(
+    rows: impl IntoIterator<Item = &'a str>,
+    advance: i16,
+    mut measure: impl FnMut(char) -> i16,
+) -> i16 {
+    rows.into_iter()
+        .filter_map(split_icon)
+        .map(|r| measure(r.icon))
+        .fold(advance.max(1), i16::max)
+}
+
+/// Where a row's icon and label start: the icon after its prefix cells,
+/// the label one cell after the icon column (the space the text had).
+pub fn icon_row_x(x: i16, row: &IconRow<'_>, advance: i16, column: i16) -> (i16, i16) {
+    let cells = row.prefix.chars().count() as i16;
+    let icon_x = x.saturating_add(cells.saturating_mul(advance));
+    (
+        icon_x,
+        icon_x.saturating_add(column).saturating_add(advance),
+    )
+}
+
+/// Where an indented row without an icon starts, such as a mode's
+/// `      Focus for 25 min`: its indent counted from where the labels began
+/// when an icon took one cell, so it stays under its mode's label when a
+/// wide icon moves the labels right.
+pub fn continuation_x(x: i16, text: &str, advance: i16, column: i16) -> i16 {
+    if text.starts_with(' ') {
+        x.saturating_add(column.saturating_sub(advance).max(0))
+    } else {
+        x
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use chrono::Datelike;
+
+    #[test]
+    fn a_leading_icon_splits_from_its_marker_and_label() {
+        let row = split_icon("● \u{f009} Tile    [Super+T]").expect("icon row");
+        assert_eq!(row.prefix, "● ");
+        assert_eq!(row.icon, '\u{f009}');
+        assert_eq!(row.label, "Tile    [Super+T]");
+        assert!(split_icon("● Back to normal").is_none());
+        assert!(split_icon("      Focus for 25 min").is_none());
+        // An icon glued to text is not a column icon.
+        assert!(split_icon("\u{f009}x tile").is_none());
+        assert_eq!(split_icon("\u{f009}").map(|r| r.label), Some(""));
+    }
+
+    #[test]
+    fn labels_never_overlap_the_widest_icon() {
+        // A cell of 9 px, Font Awesome glyphs measured 9..15 px wide (the
+        // desktop and the grid are the wide ones), one narrow icon.
+        let advance = 9;
+        let measured = |ch: char| match ch {
+            '\u{f108}' => 15,
+            '\u{f009}' => 13,
+            '\u{f017}' => 11,
+            _ => 9,
+        };
+        let rows = [
+            "○ \u{f017} Focus  Quiet",
+            "● \u{f108} Present  Sharing [manual]",
+            "○ \u{f009} Tile",
+            "      Focus for 25 min",
+            "○ \u{f025} Studio",
+            "○ Back to normal",
+        ];
+        let column = icon_column(rows, advance, measured);
+        assert_eq!(column, 15);
+        let mut label_xs = Vec::new();
+        for text in rows {
+            let Some(row) = split_icon(text) else {
+                continue;
+            };
+            let (icon_x, label_x) = icon_row_x(14, &row, advance, column);
+            assert!(label_x >= icon_x + measured(row.icon) + advance, "{text}");
+            label_xs.push(label_x);
+        }
+        // Labels line up whatever the icon.
+        assert!(label_xs.windows(2).all(|w| w[0] == w[1]), "{label_xs:?}");
+        // A mode's minute rows stay two cells in from its label, as they
+        // were with one-cell icons ("○ X " is four cells, the indent six).
+        let minutes = "      Focus for 25 min";
+        assert_eq!(
+            continuation_x(14, minutes, advance, column) + 6 * advance,
+            label_xs[0] + 2 * advance
+        );
+        assert_eq!(continuation_x(14, "○ Back to normal", advance, column), 14);
+        // A menu of narrow icons keeps the old spacing: icon, space, label.
+        let narrow = icon_column(["○ \u{f025} Studio"], advance, |_| 7);
+        assert_eq!(narrow, advance);
+        let row = split_icon("○ \u{f025} Studio").unwrap();
+        assert_eq!(icon_row_x(14, &row, advance, narrow), (32, 50));
+    }
 
     #[test]
     fn calendar_title_has_a_month_name() {
