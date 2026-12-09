@@ -261,8 +261,15 @@ pub fn parse_host(text: &str) -> Option<Vec<HostSession>> {
                 if id.is_empty() {
                     return None;
                 }
+                // A detached own desktop keeps running with nobody viewing it
+                // (`pid` 0, `attached` false): not a viewer.
+                let detached = entry.get("attached").and_then(|a| a.as_bool()) == Some(false)
+                    || entry.get("pid").and_then(|p| p.as_u64()) == Some(0);
+                if detached {
+                    return None;
+                }
                 let user = text_of(entry, &["user", "who"]);
-                let machine = text_of(entry, &["from", "client", "peer", "host"]);
+                let machine = text_of(entry, &["client", "from", "peer", "host"]);
                 let who = match (user.is_empty(), machine.is_empty()) {
                     (false, false) if !machine.contains('@') => format!("{user}@{machine}"),
                     (_, false) => machine,
@@ -815,7 +822,10 @@ fn host_worker(shared: Arc<Mutex<Vec<HostSession>>>, stop: RawFd) {
                         relevant = true;
                     }
                 } else if Some(wd) == dir_wd {
-                    relevant = true;
+                    // Served sessions are `session-PID.json`; the client's own
+                    // records (`client-*`) and sockets change with every stats
+                    // update and are not ours.
+                    relevant |= entry.is_empty() || entry.starts_with("session-");
                 }
             }
             if relevant && due.is_none() {
@@ -965,10 +975,13 @@ mod tests {
             r#"[{"id":"7","user":"niru","from":"othala","kind":"screen","monitor":"1","started":1},
                 {"id":"8","client":"laptop","kind":"desktop"},
                 {"id":"9","kind":"screen","protocol":"vnc"},
+                {"id":"10","pid":0,"kind":"desktop","attached":false},
+                {"id":"11","pid":4242,"from":"laptop","kind":"desktop","attached":true},
                 {"user":"nobody"}]"#,
         )
         .unwrap();
-        assert_eq!(list.len(), 3);
+        assert_eq!(list.len(), 4);
+        assert_eq!(list[3].id, "11");
         assert_eq!(list[0].who, "niru@othala");
         assert_eq!(list[0].what, "screen, monitor 1");
         assert_eq!(list[1].who, "laptop");

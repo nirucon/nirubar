@@ -138,7 +138,7 @@ ok "the module hides when the last session ends"
 # Host side: a served session's record appears in the runtime folder.
 printf '%s\n' '[{"id":"7","user":"niru","from":"laptop","kind":"desktop","started":1765270000}]' > "$FAKE/host.json"
 mkdir -p "$XDG_RUNTIME_DIR/niruremote"
-printf '{}\n' > "$XDG_RUNTIME_DIR/niruremote/serve-7.json"
+printf "{}\n" > "$XDG_RUNTIME_DIR/niruremote/session-7.json"
 wait_for "the privacy dot did not show the viewer" sh -c "grep 'nirubar: hits' '$T/bar.err' | tail -1 | grep -q 'privacy@'"
 grep -qxF 'host sessions --json' "$FAKE/log" || fail "host sessions was not asked"
 X=$(mid privacy)
@@ -150,7 +150,7 @@ wait_for "host Disconnect did not run" grep -qxF 'host disconnect 7' "$FAKE/log"
 ok "the privacy panel names the viewer and disconnects it (host disconnect 7)"
 xdotool key Escape 2>/dev/null || :
 printf '[]\n' > "$FAKE/host.json"
-rm "$XDG_RUNTIME_DIR/niruremote/serve-7.json"
+rm "$XDG_RUNTIME_DIR/niruremote/session-7.json"
 wait_for "the privacy dot stayed" sh -c "! grep 'nirubar: hits' '$T/bar.err' | tail -1 | grep -q 'privacy@'"
 asked=$(grep -cxF 'host sessions --json' "$FAKE/log")
 ok "the dot goes when the record does ($asked host queries in all)"
