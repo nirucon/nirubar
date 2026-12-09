@@ -46,7 +46,11 @@ fn font_with(ch: char) -> Option<String> {
         return hit.clone();
     }
     let found = std::process::Command::new("fc-list")
-        .args(["--format", "%{file}\n", &format!(":charset={:x}", u32::from(ch))])
+        .args([
+            "--format",
+            "%{file}\n",
+            &format!(":charset={:x}", u32::from(ch)),
+        ])
         .stderr(std::process::Stdio::null())
         .output()
         .ok()
@@ -150,8 +154,7 @@ impl Renderer {
     /// Run `f` with another installed font that has `ch`, when the text
     /// font and its symbol fallback lack it (found once through fontconfig).
     fn with_extra<R>(&self, ch: char, f: impl FnOnce(&mut Text) -> R) -> Option<R> {
-        if ch.is_ascii() || !FONTS_READY.load(Ordering::Relaxed) || self.text.borrow_mut().has(ch)
-        {
+        if ch.is_ascii() || !FONTS_READY.load(Ordering::Relaxed) || self.text.borrow_mut().has(ch) {
             return None;
         }
         let file = font_with(ch)?;
@@ -584,15 +587,8 @@ impl Renderer {
     ) -> Result<()> {
         let size = self.size;
         if let Some(r) = self.with_extra(ch, |t| {
-            t.glyph(ch, size).map(|g| {
-                (
-                    g.x,
-                    g.y,
-                    g.w,
-                    g.h,
-                    g.coverage.to_vec(),
-                )
-            })
+            t.glyph(ch, size)
+                .map(|g| (g.x, g.y, g.w, g.h, g.coverage.to_vec()))
         }) {
             let Some((x, y, w, h, coverage)) = r else {
                 return Ok(());

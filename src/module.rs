@@ -981,7 +981,11 @@ impl WorkMode {
             .find(|m| m.name == name)
             .filter(|m| !m.icon.is_empty())
             .map(|m| {
-                let label = if m.label.is_empty() { &m.name } else { &m.label };
+                let label = if m.label.is_empty() {
+                    &m.name
+                } else {
+                    &m.label
+                };
                 crate::render::icon_or_letter(&m.icon, label)
             });
         listed.unwrap_or_else(|| match name {
