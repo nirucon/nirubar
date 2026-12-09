@@ -38,8 +38,12 @@ static FONTS_READY: AtomicBool = AtomicBool::new(false);
 static COVERAGE: Mutex<Option<HashMap<char, Option<String>>>> = Mutex::new(None);
 
 /// Characters waiting for fontconfig's answer, and the worker that asks.
-static LOOKUP: Mutex<Option<(std::collections::HashSet<char>, std::sync::mpsc::Sender<char>)>> =
-    Mutex::new(None);
+static LOOKUP: Mutex<
+    Option<(
+        std::collections::HashSet<char>,
+        std::sync::mpsc::Sender<char>,
+    )>,
+> = Mutex::new(None);
 
 /// The best installed font file for `ch` by fontconfig's charset: a Nerd
 /// Font (Mono, Regular, JetBrainsMono first) over anything else. Unknown
@@ -86,7 +90,11 @@ fn font_with(ch: char) -> Option<String> {
 /// Ask fontconfig which installed font has `ch`.
 fn fc_list_file(ch: char) -> Option<String> {
     std::process::Command::new("fc-list")
-        .args(["--format", "%{file}\\n", &format!(":charset={:x}", u32::from(ch))])
+        .args([
+            "--format",
+            "%{file}\\n",
+            &format!(":charset={:x}", u32::from(ch)),
+        ])
         .stderr(std::process::Stdio::null())
         .output()
         .ok()
