@@ -4503,11 +4503,15 @@ mod tests {
             "layout"
         );
         assert_eq!(
-            super::layout_text(&super::layout_module_icon("\u{f009}", None, false), "tile", None, ""),
+            super::layout_text(
+                &super::layout_module_icon("\u{f009}", None, false),
+                "tile",
+                None,
+                ""
+            ),
             "\u{f009} tile"
         );
     }
-
 
     #[test]
     fn audio_devices_are_read_and_offered_only_when_there_is_a_choice() {
