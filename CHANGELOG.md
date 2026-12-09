@@ -2,7 +2,27 @@
 
 Earlier releases are described in their release notes and commit messages.
 
-## 0.39.2 (unreleased)
+## 0.40.0 (unreleased)
+
+### Added
+
+- NIRUWM's event stream: the `tabs`, `layout` and `mode` modules follow
+  `niructl subscribe` (NIRUWM 0.43) with reconnect and backoff. A NIRUWM
+  without it keeps the root-property path, so a new bar on an older window
+  manager still works.
+- The `tabs` module (on by default): the windows of a monocle or deck
+  workspace as a tab row where the title goes. Left click focuses, middle
+  click closes, the wheel moves between tabs; hidden when the list is empty.
+- The layout quick list: left click on `layout` lists every layout from
+  `niructl layouts --json` (icon, label, key, the current one marked) and,
+  in Scroll, column widths 1/3, 1/2, 2/3 and full. The wheel cycles layouts;
+  right click opens NIRULAYOUT, or the quick list when it is not installed.
+- The mode picker: `mode` is one icon for the active mode, always shown
+  (`[bar] mode_visibility = "active"` hides it while normal). Its panel lists
+  every mode from `niructl mode list --json` with its source (`auto (REAPER)`),
+  minute choices for timed modes, and Back to normal.
+
+## 0.39.2 (2026-12-08)
 
 ### Fixed
 

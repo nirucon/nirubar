@@ -270,6 +270,13 @@ pub(crate) fn trace_media(event: &str) {
     }
 }
 
+/// Opt-in for tests (`NIRUBAR_TRACE_HITS=1`): each composed frame's hit
+/// boxes on stderr, so a test can click a module or a tab by name.
+fn trace_hits_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("NIRUBAR_TRACE_HITS").is_some())
+}
+
 extern "C" fn on_exit_signal(_sig: i32) {
     // Writing one byte is async-signal-safe. The value is ignored.
     if let Some((_, write)) = EXIT_PIPE.get() {
@@ -2184,6 +2191,22 @@ impl Bar {
                     self.draw_tabs(&tab_list, start, end, fg, muted, bg, border, accent)?;
                 }
             }
+        }
+
+        if trace_hits_on() {
+            let mut line = String::from("nirubar: hits");
+            for p in &self.placed {
+                line.push_str(&format!(
+                    " {}@{}+{}",
+                    self.modules[p.index].name(),
+                    p.hit_x,
+                    p.hit_width
+                ));
+            }
+            for t in &self.tab_slots {
+                line.push_str(&format!(" tab{}@{}+{}", t.index, t.x, t.width));
+            }
+            eprintln!("{line}");
         }
 
         if let Some(x) = tray_x {

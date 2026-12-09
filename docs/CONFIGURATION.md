@@ -9,6 +9,7 @@ options have their own optional file: `~/.config/nirubar/config.toml`. Calendar 
 
 | Module | Shows |
 |---|---|
+| `tabs` | The tab row: while the workspace a screen shows is monocle or deck, its windows as tabs where the window title goes. The focused tab sits on the active workspace colour with an accent line; titles are cut with an ellipsis to fit; a window without a title shows its class. Left click focuses (`niructl window focus ID`), middle click closes (`niructl window close ID`), the wheel moves between tabs. Hidden when the list is empty, and without NIRUWM 0.43's `niructl subscribe`. Remove `tabs` from `modules` to turn it off; it is on by default. Its position in the list does not matter |
 | `workspaces` | Ten workspace cells; click to switch. A small accent marker shows occupied non-active workspaces. A cell with a window that asked for attention is filled with the theme's attention colour (see below); NIRUWM 0.19 lists those windows in `_NIRUWM_URGENT`, and each bar marks only its own screen's cells |
 | `network` | Wired link; `!` means link up without a default route. Wireless appears here only with `wifi = false`; click for interface, route and address |
 | `wifi` | Wi-Fi radio and connection; `!` means radio off or not connected; click to open the Wi-Fi selector |
@@ -22,7 +23,7 @@ options have their own optional file: `~/.config/nirubar/config.toml`. Calendar 
 | `brightness` | Backlight percentage; hidden without a readable backlight |
 | `media` | Playing title; right-click play/pause, scroll previous/next, middle-click next player |
 | `powerprofile` | Active power profile; right-click next profile, middle-click launcher selector |
-| `layout` | Current NIRUWM layout; click for the list. Scroll shows `scroll 1`/`scroll 2` and lists the column controls. A NIRUWM binding mode is shown after it, as `tile [resize]` |
+| `layout` | Current NIRUWM layout with its icon from `niructl layouts --json`; Scroll adds its column width (`scroll 1/2`), and a NIRUWM binding mode is shown after it, as `tile [resize]`. Left click: the quick list, one row per layout (icon, label, key; the current one marked) and, while Scroll is on, the column widths 1/3, 1/2, 2/3 and full and one or two columns. Scroll wheel: next or previous layout (`niructl layout next`/`prev`). Right click: NIRULAYOUT, or the quick list when it is not installed. With NIRUWM 0.43 it follows the `niructl subscribe` event stream; an older NIRUWM keeps the root properties and the fixed list |
 | `bluetooth` | Adapter/device state; right-click power, middle-click device selector |
 | `updates` | Available package updates; click for details and command |
 | `pulse` | CPU and memory; click for a graph of the last minute |
@@ -33,7 +34,7 @@ options have their own optional file: `~/.config/nirubar/config.toml`. Calendar 
 | `clock` | Date and time |
 | `display` | This bar's screen position (from RandR events, no `xrandr` polling) (`Left`, `Center`, `Right`, `Top`, `Bottom`, diagonals or `Mirror`); click for outputs, Return/Open controls for display profiles |
 | `tailscale` | Tailscale peers from tailscaled's LocalAPI socket every 5 seconds (no process; the `tailscale` CLI only without the socket); shown only when Tailscale is installed. Click for peer state, Open controls opens `nirulauncher --tailscale` |
-| `mode` | Active NIRU work mode (focus/presentation) and minutes left, and *studio* while NIRUWM's studio mode is on (`_NIRUWM_STUDIO`, NIRUWM 0.20); click shows `niructl mode stop` or `niructl studio off` |
+| `mode` | The mode picker: one icon for the active mode (normal, focus, meeting, present, studio, game), in the accent colour while a mode other than normal is on, with the minutes left of a timed mode. `mode_visibility = "active"` hides it while the mode is normal. Click: a panel from `niructl mode list --json` with every mode (icon, label, description), the active one marked with its source, for example `auto (REAPER)`, 25, 50 and 90 minute rows for modes that take minutes, and Back to normal. Follows the `mode` event of `niructl subscribe` (NIRUWM 0.43); with an older NIRUWM it shows the work mode and studio mode as before |
 | `tasks` | Running or waiting NIRU/OpenCode tasks from `niructl task list`; click for recent states, Open controls opens NIRU Actions |
 | `agent` | OpenCode entry; click to type a short prompt and start OpenCode in a centred floating terminal |
 | `dnd` | Bell or slashed bell; left click toggles DND, middle click opens the notification centre (`nirunotify --center`), right click opens Quick Settings |
@@ -146,6 +147,7 @@ tray = true
 title_delay_seconds = 0
 graph_width = 24
 microphone_visibility = "always"
+mode_visibility = "always"
 ```
 
 `tray = true` shows both XEmbed and D-Bus StatusNotifierItem icons on the
@@ -164,7 +166,24 @@ override detection, or `1` to disable it. The value is bounded to 0.75 to 2.5.
 
 `tags` accepts words or glyphs, for example `["web", "code", "chat"]` or a
 Nerd Font code point. `microphone_visibility = "muted"` hides a healthy unmuted
-input; missing providers remain visible.
+input; missing providers remain visible. `mode_visibility = "active"` hides
+the mode icon while the mode is normal (`always` is the default; any other value
+warns and behaves as `always`). It needs NIRUWM 0.43 or later, which knows the
+key: NIRUWM refuses a `[bar]` table with keys it does not know.
+
+### NIRUWM's event stream
+
+With NIRUWM 0.43 or later the `tabs`, `layout` and `mode` modules follow
+`niructl subscribe`: one `niructl` child per bar process, read by a thread that
+blocks on its output, so an idle bar does not wake for it. When the stream ends
+(`niructl restart-wm`, a crash) the bar reconnects after 0.25 s, doubling to
+at most 30 s, and the pause starts over once a connection works. A `niructl`
+that has no `subscribe` (an older NIRUWM) is asked again every ten minutes;
+meanwhile the bar reads NIRUWM's root properties exactly as 0.39 did, so a new
+bar on an older window manager keeps working without the tab row and the mode
+picker. `NIRUBAR_NO_SUBSCRIBE=1` turns the stream off. The workspace cells and
+scratchpads stay on the root properties: they carry names, occupied and urgent
+state the stream does not.
 
 ## Optional modules
 

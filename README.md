@@ -116,7 +116,9 @@ Add, remove or reorder modules in `[bar] modules`:
 | `restart` | Programs still running from an older NIRUX version after an update; hidden when none. Left click runs `nirux stale restart`, right click lists which restart automatically and which to reopen |
 | `pulse` | CPU and memory, in the accent from 80 °C and red from 90 °C; click for the CPU temperature, a one-minute graph and a system monitor |
 | `uptime`, `sun`, `weather` | Uptime, sunrise/sunset, cached weather (icon and temperature) with an eight-hour rain timeline |
-| `mode`, `layout` | Active work mode and NIRUWM's studio mode; current NIRUWM layout |
+| `tabs` | The windows of a monocle or deck workspace as a tab row where the title goes; click focuses, middle click closes, scroll moves between tabs (NIRUWM 0.43) |
+| `layout` | Current NIRUWM layout; click for the quick list of layouts (and Scroll's column widths), scroll for next/previous, right click for NIRULAYOUT |
+| `mode` | The mode picker: an icon for the active mode; click to choose normal, focus (with minutes), meeting, present, studio or game |
 | `tasks`, `agent` | NIRU/OpenCode task status; OpenCode prompt entry |
 | `scratchpad` | NIRUWM scratchpads; click a row to show or hide one |
 | `dictation` | NIRUDICTATE recording/transcribing mark |
@@ -307,6 +309,20 @@ private Xvfb, the real PipeWire session), CPU of both bars together:
 | Helper processes per minute | about 150 (`niructl`, `wpctl`, `tailscale`, `xrandr`) | none |
 | `pw-dump` processes | one per bar | one per display |
 | RSS per bar | 9.4 MB | 9.0 to 9.4 MB |
+
+Since 0.40.0 the `tabs`, `layout` and `mode` modules follow NIRUWM's
+`niructl subscribe` event stream (one blocked reader thread, no timer). Idle
+over 30 s in a private Xvfb on othala, same five modules:
+
+| | 0.39.2 | 0.40.0 |
+| --- | --- | --- |
+| Context switches, all threads | 0 to 3 | 0 to 3 |
+| CPU ticks | 0 | 0 |
+| RSS of the bar | 6.2 MB | 6.7 MB, plus one `niructl subscribe` child |
+
+`tests/subscribe.sh PATH/TO/nirubar` checks the stream end to end with a fake
+`niructl`: tabs, clicks, the layout and mode panels, reconnecting, and an older
+NIRUWM without `subscribe`.
 
 `tests/xvfb.sh PATH/TO/nirubar` checks this end to end with a fake `pw-dump`:
 two bars, one reader, volume, mute and default-device events on both, the

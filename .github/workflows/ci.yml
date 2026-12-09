@@ -32,6 +32,8 @@ jobs:
         run: xvfb-run -a -s '-screen 0 1280x1024x24 -noreset' sh tests/audio-follow.sh "$PWD/target/release/nirubar"
       - name: Shared PipeWire reader, events and idle (private Xvfb)
         run: sh tests/xvfb.sh "$PWD/target/release/nirubar"
+      - name: NIRUWM event stream, tabs, layout and mode panels (fake niructl, private Xvfb)
+        run: sh tests/subscribe.sh "$PWD/target/release/nirubar"
       - name: One process for every monitor (private Xvfb)
         run: sh tests/all-monitors.sh "$PWD/target/release/nirubar"
       - name: A joining all-monitors bar takes the leader's audio (private Xvfb)
