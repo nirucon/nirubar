@@ -2,6 +2,35 @@
 
 Earlier releases are described in their release notes and commit messages.
 
+## 0.41.0 (unreleased)
+
+Works with NIRUREMOTE 0.3 (`niruremote sessions --watch --json`, `host
+sessions --json`, `disconnect ID|all`, `host disconnect ID|all`). Without
+NIRUREMOTE nothing changes and nothing runs.
+
+### Added
+
+- **`remote` module**: the NIRUREMOTE sessions this machine views. Hidden
+  without a session. Otherwise a screen mark and the count, in the accent
+  colour while every link is good, the normal colour while one is fair and
+  the warning colour while one is poor. The panel lists each session (target,
+  kind, round trip, frame rate, bit rate, codec, loss) with Disconnect per
+  session and Disconnect all; Open settings opens `nirulauncher --remote`.
+  One `niruremote sessions --watch --json` child per bar, started only while
+  `niruremote` is on `PATH` (inotify on the `PATH` folders notices an
+  install), restarted with a 1 to 60 s backoff when it ends, and not
+  restarted at all for a NIRUREMOTE without the command. It prints nothing
+  without a session, so the module adds no wake-ups (measured: 0 context
+  switches in 30 s, as without it). In the default module list before
+  `tailscale`.
+- **Privacy module**: while someone views this machine through NIRUREMOTE the
+  dot shows and the panel says who views what ("viewer: niru@laptop (own
+  desktop)") with a Disconnect row per viewer (`niruremote host disconnect
+  ID`). Read with `niruremote host sessions --json` only when NIRUREMOTE's
+  runtime folder (`$XDG_RUNTIME_DIR/niruremote`) gains or loses a record, at
+  most once a second.
+- `tests/remote-e2e.sh`: both sides in Xvfb with a fake NIRUREMOTE.
+
 ## 0.40.1 (2026-12-09)
 
 ### Fixed
