@@ -74,6 +74,8 @@ pub struct Icons {
     pub download: &'static str,
     /// NIRUWM scratchpads: a terminal prompt.
     pub scratchpad: &'static str,
+    /// NIRUREMOTE sessions: a desktop screen.
+    pub remote: &'static str,
     /// The disk space warning: a hard disk.
     pub disk: &'static str,
     /// Removable drives: a USB plug.
@@ -140,6 +142,7 @@ impl Icons {
             nirusec: "\u{f132}", // nf-fa-shield
             download: "\u{f019}", // nf-fa-download
             scratchpad: "\u{f120}", // nf-fa-terminal
+            remote: "\u{f108}",  // nf-fa-desktop
             disk: "\u{f0a0}",    // nf-fa-hdd_o
             drives: "\u{f287}",  // nf-fa-usb
             timer: "\u{f252}",   // nf-fa-hourglass_half
@@ -193,6 +196,7 @@ impl Icons {
             nirusec: "sec",
             download: "new",
             scratchpad: ">_",
+            remote: "rd",
             disk: "disk",
             drives: "usb",
             timer: "tmr",

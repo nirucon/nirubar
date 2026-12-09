@@ -991,6 +991,8 @@ pub struct Usage {
     pub camera: Vec<String>,
     pub screen: Vec<String>,
     pub audio_known: bool,
+    /// NIRUREMOTE sessions that view this machine.
+    pub remote: Vec<crate::remote::HostSession>,
 }
 
 impl Usage {
@@ -1008,11 +1010,15 @@ impl Usage {
                 Vec::new()
             },
             audio_known: snapshot.audio_known,
+            remote: Vec::new(),
         }
     }
 
     pub fn active(&self) -> bool {
-        !(self.microphone.is_empty() && self.camera.is_empty() && self.screen.is_empty())
+        !(self.microphone.is_empty()
+            && self.camera.is_empty()
+            && self.screen.is_empty()
+            && self.remote.is_empty())
     }
 }
 
@@ -1034,6 +1040,9 @@ pub fn detail(usage: &Usage) -> Vec<String> {
         if !apps.is_empty() {
             lines.push(format!("{what}: {}", apps.join(", ")));
         }
+    }
+    for viewer in &usage.remote {
+        lines.push(format!("viewer: {} ({})", viewer.who, viewer.what));
     }
     if lines.is_empty() {
         lines.push("nothing uses the microphone, a camera or screen recording".into());

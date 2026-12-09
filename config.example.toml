@@ -194,6 +194,9 @@ position = "top"
 #   workspaces  one cell per workspace
 #   media       the playing track, scrolling when it is long
 #   volume      speaker and percentage; click opens information
+#   remote      NIRUREMOTE sessions this machine views: a screen mark and
+#               the count, coloured by link health; hidden without a session
+#               (and without NIRUREMOTE); the panel disconnects
 #   tailscale   online Tailscale peers; hidden when tailscale is absent
 #   network     wired link (and Wi-Fi when `wifi = false`)
 #   wifi        Wi-Fi radio and connection; opens the Wi-Fi selector
@@ -246,7 +249,7 @@ position = "top"
 # "wifi" is added automatically after "network" when an adapter exists; set
 # `wifi = false` to hide it. Weather settings live in
 # ~/.config/nirubar/config.toml; see weather.example.toml.
-modules = ["workspaces", "tabs", "dictation", "privacy", "recording", "scratchpad", "layout", "media", "volume", "microphone", "brightness", "display", "tailscale", "network", "wifi", "bluetooth", "mode", "battery", "updates", "niruxupdate", "restart", "nirusec", "disk", "share", "weather", "clock"]
+modules = ["workspaces", "tabs", "dictation", "privacy", "recording", "scratchpad", "layout", "media", "volume", "microphone", "brightness", "display", "remote", "tailscale", "network", "wifi", "bluetooth", "mode", "battery", "updates", "niruxupdate", "restart", "nirusec", "disk", "share", "weather", "clock"]
 # `nirux update` keeps `modules` on the NIRUX default list and order, so every
 # machine looks the same. Set this to false to keep your own list.
 follow_default_modules = true

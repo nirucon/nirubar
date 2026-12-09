@@ -122,7 +122,8 @@ Add, remove or reorder modules in `[bar] modules`:
 | `tasks`, `agent` | NIRU/OpenCode task status; OpenCode prompt entry |
 | `scratchpad` | NIRUWM scratchpads; click a row to show or hide one |
 | `dictation` | NIRUDICTATE recording/transcribing mark |
-| `privacy` | A dot while an app uses the microphone, a camera or NIRUCLIP records the screen; click lists the apps |
+| `privacy` | A dot while an app uses the microphone, a camera or NIRUCLIP records the screen, or someone views this machine through NIRUREMOTE; click lists the apps and viewers, with Disconnect per viewer |
+| `remote` | NIRUREMOTE sessions this machine views: a mark and the count, coloured by link health; the panel shows round trip, fps, bit rate and codec, and disconnects. Hidden without a session |
 | `recording` | NIRUCLIP recording timer; right-click stop and save |
 | `share`, `nirusec` | NIRUSHARE inbox entry; NIRUSEC state mark |
 | `dnd`, `notifications` | Do Not Disturb toggle; notification history, with the notification centre, Clear all and Do Not Disturb in the panel (a right click on `notifications` or a middle click on `dnd` opens the centre) |

@@ -24,7 +24,7 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("dictation", "NIRUDICTATE recording and transcribing mark"),
     (
         "privacy",
-        "A dot while the microphone, a camera or a screen recording is in use",
+        "A dot while the microphone, a camera, a screen recording or a remote viewer is in use",
     ),
     ("recording", "NIRUCLIP recording timer"),
     ("scratchpad", "NIRUWM scratchpads"),
@@ -37,6 +37,10 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("microphone", "Microphone mute and gain"),
     ("brightness", "Backlight; hidden without one"),
     ("display", "Where this screen sits among several"),
+    (
+        "remote",
+        "NIRUREMOTE sessions this machine views; hidden without one",
+    ),
     ("tailscale", "Tailscale peers, when Tailscale is installed"),
     ("network", "Wired network"),
     ("wifi", "Wi-Fi connection"),

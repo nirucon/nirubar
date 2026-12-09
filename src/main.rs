@@ -36,6 +36,7 @@ mod probe;
 mod pulse;
 mod recording;
 mod reminder;
+mod remote;
 mod render;
 mod restart;
 mod rt;
@@ -4582,6 +4583,11 @@ fn choose_icons(renderer: &render::Renderer, want_icons: bool) -> status::Icons 
             nerd.scratchpad
         } else {
             plain.scratchpad
+        },
+        remote: if ok(nerd.remote) {
+            nerd.remote
+        } else {
+            plain.remote
         },
         disk: if ok(nerd.disk) { nerd.disk } else { plain.disk },
         drives: if ok(nerd.drives) {

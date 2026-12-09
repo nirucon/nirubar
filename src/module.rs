@@ -2083,10 +2083,15 @@ impl Module for Dictation {
 /// Privacy dot: hidden until an app uses the microphone, a camera or
 /// records the screen, always in the warning colour (the accent of the
 /// monochrome themes is too faint for this). The panel lists the apps.
+///
+/// It also shows when this machine is being viewed through NIRUREMOTE (who
+/// and what, from `niruremote host sessions --json`), with a Disconnect row
+/// per session.
 pub struct Privacy {
     monitor: crate::privacy::Monitor,
     dictation: crate::dictation::Reader,
     usage: crate::privacy::Usage,
+    viewers: crate::remote::Host,
 }
 
 impl Privacy {
@@ -2095,6 +2100,7 @@ impl Privacy {
             monitor: crate::privacy::Monitor::new(),
             dictation: crate::dictation::Reader::new(),
             usage: crate::privacy::Usage::default(),
+            viewers: crate::remote::Host::start(),
         }
     }
 
@@ -2104,6 +2110,7 @@ impl Privacy {
             self.dictation.view() == crate::dictation::View::Recording,
             crate::recording::capturing(),
         );
+        self.usage.remote = self.viewers.sessions();
     }
 }
 
@@ -2137,6 +2144,155 @@ impl Module for Privacy {
     fn popup(&mut self) -> Option<(String, Vec<String>)> {
         self.reread();
         Some(("Privacy".into(), crate::privacy::detail(&self.usage)))
+    }
+    fn actions(&mut self) -> Vec<Action> {
+        self.reread();
+        remote_host_actions(&self.usage.remote)
+    }
+}
+
+/// Disconnect rows for the sessions that view this machine.
+pub(crate) fn remote_host_actions(viewers: &[crate::remote::HostSession]) -> Vec<Action> {
+    let mut rows: Vec<Action> = viewers
+        .iter()
+        .map(|v| {
+            Action::toggle(
+                format!("Disconnect {}", v.who),
+                &format!("remote-host-disconnect-{}", v.id),
+                crate::remote::PROGRAM,
+                &["host", "disconnect", &v.id],
+            )
+        })
+        .collect();
+    if viewers.len() > 1 {
+        rows.push(Action::toggle(
+            "Disconnect everyone",
+            "remote-host-disconnect-all",
+            crate::remote::PROGRAM,
+            &["host", "disconnect", "all"],
+        ));
+    }
+    rows
+}
+
+/// NIRUREMOTE sessions this machine views: hidden while there is none.
+/// Otherwise a screen mark and the count, coloured by the worst link (the
+/// accent while every link is good, the normal colour while one is fair, the
+/// warning colour while one is poor). The panel lists each session with its
+/// round trip, frame rate, bit rate and codec, and a Disconnect row each.
+/// Nothing polls: `niruremote sessions --watch --json` wakes the bar, and
+/// only while NIRUREMOTE is installed (`crate::remote`).
+pub struct Remote {
+    icons: status::Icons,
+    client: crate::remote::Client,
+    sessions: Vec<crate::remote::Session>,
+}
+
+impl Remote {
+    pub fn new(icons: status::Icons) -> Self {
+        Self {
+            icons,
+            client: crate::remote::Client::start(),
+            sessions: Vec::new(),
+        }
+    }
+
+    fn reread(&mut self) {
+        self.sessions = self.client.state().sessions;
+    }
+}
+
+/// The bar text for these sessions: nothing, or the mark and the count.
+pub(crate) fn remote_text(icon: &str, sessions: &[crate::remote::Session]) -> String {
+    if sessions.is_empty() {
+        String::new()
+    } else {
+        format!("{icon} {}", sessions.len())
+    }
+}
+
+pub(crate) fn remote_tint(sessions: &[crate::remote::Session]) -> Tint {
+    match crate::remote::worst(sessions) {
+        crate::remote::Health::Poor => Tint::Alert,
+        crate::remote::Health::Fair => Tint::Normal,
+        crate::remote::Health::Good | crate::remote::Health::Unknown => Tint::Accent,
+    }
+}
+
+pub(crate) fn remote_detail(sessions: &[crate::remote::Session]) -> Vec<String> {
+    if sessions.is_empty() {
+        return vec!["no remote sessions".into()];
+    }
+    let mut lines = Vec::new();
+    for session in sessions {
+        lines.push(format!(
+            "{} · {}",
+            session.title(),
+            crate::remote::Health::of(&session.stats).word()
+        ));
+        let (link, stream) = session.stats_lines();
+        lines.push(format!("  {link}"));
+        if !stream.is_empty() {
+            lines.push(format!("  {stream}"));
+        }
+    }
+    lines
+}
+
+pub(crate) fn remote_actions(sessions: &[crate::remote::Session]) -> Vec<Action> {
+    let mut rows: Vec<Action> = sessions
+        .iter()
+        .map(|s| {
+            Action::toggle(
+                format!("Disconnect {}", s.title()),
+                &format!("remote-disconnect-{}", s.id),
+                crate::remote::PROGRAM,
+                &["disconnect", &s.id],
+            )
+        })
+        .collect();
+    if sessions.len() > 1 {
+        rows.push(Action::toggle(
+            "Disconnect all",
+            "remote-disconnect-all",
+            crate::remote::PROGRAM,
+            &["disconnect", "all"],
+        ));
+    }
+    rows
+}
+
+impl Module for Remote {
+    fn name(&self) -> &'static str {
+        "remote"
+    }
+    fn side(&self) -> Side {
+        Side::Right
+    }
+    fn refresh(&self) -> Refresh {
+        // The watch child's reader wakes the bar.
+        Refresh::OnChange
+    }
+    fn render(&mut self) -> String {
+        self.reread();
+        remote_text(self.icons.remote, &self.sessions)
+    }
+    fn tint(&self) -> Tint {
+        remote_tint(&self.sessions)
+    }
+    fn popup(&mut self) -> Option<(String, Vec<String>)> {
+        self.reread();
+        Some(("Remote sessions".into(), remote_detail(&self.sessions)))
+    }
+    fn actions(&mut self) -> Vec<Action> {
+        self.reread();
+        remote_actions(&self.sessions)
+    }
+    fn controls(&self) -> Option<Control> {
+        Some(Control::ui(
+            "remote-view",
+            Some(("nirulauncher".into(), vec!["--remote".into()])),
+        ))
     }
 }
 
@@ -4202,6 +4358,7 @@ pub fn build(
             "scratchpad" => out.push(Box::new(Scratchpad::new(icons))),
             "dictation" => out.push(Box::new(Dictation::new())),
             "privacy" => out.push(Box::new(Privacy::new())),
+            "remote" => out.push(Box::new(Remote::new(icons))),
             "microphone" => out.push(Box::new(Microphone {
                 icons,
                 monitor: crate::microphone::Monitor::new(),
@@ -4606,6 +4763,7 @@ mod tests {
                         | "layout"
                         | "dictation"
                         | "privacy"
+                        | "remote"
                         | "scratchpad"
                         | "recording"
                         | "niruxupdate"
@@ -4919,5 +5077,39 @@ mod tests {
         );
         assert_eq!(modules.len(), 2);
         assert_eq!(modules[0].name(), "clock");
+    }
+
+    #[test]
+    fn the_remote_module_shows_sessions_and_disconnects_them() {
+        let mut sessions = Vec::new();
+        assert_eq!(remote_text("rd", &sessions), "");
+        assert!(remote_actions(&sessions).is_empty());
+        assert!(crate::remote::apply_line(
+            &mut sessions,
+            r#"[{"id":"s1","target":"othala","kind":"desktop","protocol":"nirux","stats":{"rtt_ms":15,"fps":60}},
+                {"id":"s2","target":"winhost","kind":"screen","protocol":"rdp","stats":{"rtt_ms":400}}]"#
+        ));
+        assert_eq!(remote_text("rd", &sessions), "rd 2");
+        assert_eq!(remote_tint(&sessions), Tint::Alert);
+        assert_eq!(remote_tint(&sessions[..1]), Tint::Accent);
+        let detail = remote_detail(&sessions);
+        assert_eq!(detail[0], "othala (own desktop) · good link");
+        assert_eq!(detail[1], "  15 ms · 60 fps");
+        assert!(detail.iter().all(|l| l.chars().count() <= 40), "{detail:?}");
+        let argv: Vec<(String, Vec<String>)> = remote_actions(&sessions)
+            .into_iter()
+            .map(|a| a.control.unwrap().command.unwrap())
+            .collect();
+        assert_eq!(argv.len(), 3);
+        assert_eq!(argv[0].0, "niruremote");
+        assert_eq!(argv[0].1, ["disconnect", "s1"]);
+        assert_eq!(argv[2].1, ["disconnect", "all"]);
+        let viewers =
+            crate::remote::parse_host(r#"[{"id":"7","user":"niru","from":"laptop"}]"#).unwrap();
+        let host: Vec<_> = remote_host_actions(&viewers)
+            .into_iter()
+            .map(|a| a.control.unwrap().command.unwrap().1)
+            .collect();
+        assert_eq!(host, [["host", "disconnect", "7"]]);
     }
 }

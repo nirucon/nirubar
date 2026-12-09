@@ -53,6 +53,7 @@ const MODULES: &[&str] = &[
     "powerprofile",
     "bluetooth",
     "privacy",
+    "remote",
     "recording",
     "scratchpad",
     "dictation",
