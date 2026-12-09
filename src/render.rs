@@ -37,27 +37,61 @@ static FONTS_READY: AtomicBool = AtomicBool::new(false);
 /// installed font does). Asked once per character, never on a redraw.
 static COVERAGE: Mutex<Option<HashMap<char, Option<String>>>> = Mutex::new(None);
 
+/// Characters waiting for fontconfig's answer, and the worker that asks.
+static LOOKUP: Mutex<Option<(std::collections::HashSet<char>, std::sync::mpsc::Sender<char>)>> =
+    Mutex::new(None);
+
 /// The best installed font file for `ch` by fontconfig's charset: a Nerd
-/// Font (Mono, Regular, JetBrainsMono first) over anything else.
+/// Font (Mono, Regular, JetBrainsMono first) over anything else. Unknown
+/// characters are looked up by a worker thread, so a frame never waits
+/// for `fc-list`: until the answer is in, the caller draws its fallback,
+/// and the next repaint uses the font.
 fn font_with(ch: char) -> Option<String> {
-    let mut guard = COVERAGE.lock().unwrap_or_else(|e| e.into_inner());
-    let map = guard.get_or_insert_with(HashMap::new);
-    if let Some(hit) = map.get(&ch) {
+    if let Some(hit) = COVERAGE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_with(HashMap::new)
+        .get(&ch)
+    {
         return hit.clone();
     }
-    let found = std::process::Command::new("fc-list")
-        .args([
-            "--format",
-            "%{file}\n",
-            &format!(":charset={:x}", u32::from(ch)),
-        ])
+    let mut lookup = LOOKUP.lock().unwrap_or_else(|e| e.into_inner());
+    let (pending, tx) = lookup.get_or_insert_with(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<char>();
+        let _ = std::thread::Builder::new()
+            .name("nirubar-fonts".into())
+            .spawn(move || {
+                for ch in rx {
+                    let found = fc_list_file(ch);
+                    COVERAGE
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .get_or_insert_with(HashMap::new)
+                        .insert(ch, found);
+                    if let Some((pending, _)) =
+                        LOOKUP.lock().unwrap_or_else(|e| e.into_inner()).as_mut()
+                    {
+                        pending.remove(&ch);
+                    }
+                }
+            });
+        (std::collections::HashSet::new(), tx)
+    });
+    if pending.insert(ch) {
+        let _ = tx.send(ch);
+    }
+    None
+}
+
+/// Ask fontconfig which installed font has `ch`.
+fn fc_list_file(ch: char) -> Option<String> {
+    std::process::Command::new("fc-list")
+        .args(["--format", "%{file}\\n", &format!(":charset={:x}", u32::from(ch))])
         .stderr(std::process::Stdio::null())
         .output()
         .ok()
         .filter(|o| o.status.success())
-        .and_then(|o| best_font_file(&String::from_utf8_lossy(&o.stdout)));
-    map.insert(ch, found.clone());
-    found
+        .and_then(|o| best_font_file(&String::from_utf8_lossy(&o.stdout)))
 }
 
 /// The file to draw an icon from, of the files fontconfig listed.
@@ -331,7 +365,18 @@ impl Renderer {
             .with_extra(ch, |t| t.ink_width(ch, size))
             .unwrap_or_else(|| self.text.borrow_mut().ink_width(ch, size));
         let n = wide_cells(ink, self.advance);
-        self.icon_cells.borrow_mut().insert(ch, n);
+        // Measured again once fontconfig has answered for an icon the text
+        // font lacks: the font it names may draw it wider.
+        let own = self.text.borrow_mut().has(ch);
+        let settled = own
+            || COVERAGE
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+                .is_some_and(|m| m.contains_key(&ch));
+        if settled {
+            self.icon_cells.borrow_mut().insert(ch, n);
+        }
         n
     }
 
