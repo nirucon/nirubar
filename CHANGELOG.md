@@ -2,7 +2,7 @@
 
 Earlier releases are described in their release notes and commit messages.
 
-## 0.41.0 (unreleased)
+## 0.41.0 (2026-12-09)
 
 Works with NIRUREMOTE 0.3 (`niruremote sessions --watch --json`, `host
 sessions --json`, `disconnect ID|all`, `host disconnect ID|all`). Without
