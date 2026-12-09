@@ -4479,11 +4479,19 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let log = dir.join("log");
         let fake = dir.join("niructl");
-        std::fs::write(&fake, format!("#!/bin/sh\necho \"$*\" >> {}\n", log.display())).unwrap();
+        std::fs::write(
+            &fake,
+            format!("#!/bin/sh\necho \"$*\" >> {}\n", log.display()),
+        )
+        .unwrap();
         std::fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755))
             .unwrap();
         let (program, args) = layout_step_command(&fake.to_string_lossy(), -3);
-        assert!(std::process::Command::new(program).args(&args).status().unwrap().success());
+        assert!(std::process::Command::new(program)
+            .args(&args)
+            .status()
+            .unwrap()
+            .success());
         assert_eq!(
             std::fs::read_to_string(&log).unwrap(),
             "layout next\nlayout next\nlayout next\n"
