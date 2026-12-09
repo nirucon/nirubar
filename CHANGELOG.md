@@ -2,6 +2,19 @@
 
 Earlier releases are described in their release notes and commit messages.
 
+## 0.41.2 (2026-12-09)
+
+### Changed
+
+- The layout module is back to one stable icon (Font Awesome th-large)
+  followed by the layout's name, as before 0.38: it draws on every NIRUX
+  host, also those with only Font Awesome 4 and no Nerd Font. The
+  per-layout Material glyphs are opt-in with `[bar] layout_icon =
+  "per-layout"`, and fall back to the classic icon where no font has them.
+- A layout or mode glyph no font has now falls back to the classic layout
+  or mode icon (clock) in the bar, the layout quick list and the mode panel,
+  never to a lone letter.
+
 ## 0.41.1 (2026-12-09)
 
 ### Fixed

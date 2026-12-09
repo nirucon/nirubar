@@ -262,6 +262,10 @@ microphone_visibility = "always" # "always" or "muted"
 # The mode icon: "always" (default) also shows it while the mode is normal,
 # "active" only while another mode is on. Needs NIRUWM 0.43 or later.
 # mode_visibility = "always"
+# The layout icon: "classic" (default) is one Font Awesome icon and the
+# layout's name; "per-layout" uses each layout's own glyph (Nerd Fonts 3).
+# Needs NIRUWM 0.43.2 or later.
+# layout_icon = "classic"
 # Left: information. Right: mute. Scroll: gain (never unmutes).
 # Middle: input selector (nirulauncher --microphone).
 # Workspace labels. Numbered labels are the default.

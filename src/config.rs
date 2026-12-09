@@ -145,6 +145,12 @@ pub struct Bar {
     /// the mode is normal, `active` only while another mode is on. An
     /// unknown value warns and behaves as `always`.
     pub mode_visibility: String,
+    /// The `layout` module's icon: `classic` (default) shows one Font
+    /// Awesome glyph (th-large) and the layout's name; `per-layout` shows
+    /// each layout's own Material glyph (needs Nerd Fonts 3) and falls back
+    /// to the classic glyph where no font has it. Unknown values behave as
+    /// `classic`.
+    pub layout_icon: String,
     /// Workspace labels shown instead of 1..9.
     pub tags: Vec<String>,
     /// Preset for the workspace labels: 1 numbers, 2 icons, 3 text. Wins over
@@ -373,6 +379,7 @@ impl Default for Bar {
             workspace_layout: None,
             microphone_visibility: "always".into(),
             mode_visibility: "always".into(),
+            layout_icon: "classic".into(),
             show_date: true,
             show_time: true,
             date_format: "%Y-%m-%d".into(),
@@ -686,6 +693,12 @@ impl Config {
             eprintln!(
                 "nirubar: bar.mode_visibility {:?} is not always or active; using always",
                 self.bar.mode_visibility
+            );
+        }
+        if !matches!(self.bar.layout_icon.as_str(), "classic" | "per-layout") {
+            eprintln!(
+                "nirubar: bar.layout_icon {:?} is not classic or per-layout; using classic",
+                self.bar.layout_icon
             );
         }
 
@@ -1976,6 +1989,14 @@ action = "terminal"
         assert!(!own.bar.hidden_while_presenting("media", true));
         let none = Config::from_text("[bar]\npresenting_hide = []\n").unwrap();
         assert!(!none.bar.hidden_while_presenting("media", true));
+    }
+
+    #[test]
+    fn layout_icon_defaults_to_classic_and_never_refuses() {
+        assert_eq!(Config::default().bar.layout_icon, "classic");
+        let per = Config::from_text("[bar]\nlayout_icon = \"per-layout\"\n").unwrap();
+        assert_eq!(per.bar.layout_icon, "per-layout");
+        assert!(Config::from_text("[bar]\nlayout_icon = \"fancy\"\n").is_ok());
     }
 
     #[test]

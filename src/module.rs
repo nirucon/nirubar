@@ -708,6 +708,31 @@ impl Module for Battery {
 /// Left click opens the quick list (`niructl layouts --json`), the wheel
 /// cycles layouts, right click opens NIRULAYOUT (or the quick list when it
 /// is not installed).
+/// The classic layout glyph (Font Awesome 4 th-large) and mode glyph (clock):
+/// present in every Nerd Font and in plain Font Awesome 4.
+pub const LAYOUT_GLYPH: &str = "\u{f009}";
+pub const MODE_GLYPH: &str = "\u{f017}";
+
+/// `[bar] layout_icon = "per-layout"`: the layout module shows each
+/// layout's own glyph. Set once from the config in `build`.
+static PER_LAYOUT_ICONS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_layout_icon_style(style: &str) {
+    PER_LAYOUT_ICONS.store(style == "per-layout", std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The layout module's icon. Classic: the configured layout icon (one
+/// stable glyph, or the word with plain icons). Per-layout: the layout's
+/// own glyph, or the classic one where no font has it.
+pub fn layout_module_icon(classic: &str, own: Option<&str>, per_layout: bool) -> String {
+    let plain = classic == "layout";
+    match own.filter(|_| per_layout && !plain) {
+        Some(own) => crate::render::icon_or(own, classic),
+        None if plain => classic.to_string(),
+        None => crate::render::icon_or(classic, ""),
+    }
+}
+
 pub struct LayoutMode {
     icons: status::Icons,
     value: Arc<Mutex<String>>,
@@ -779,7 +804,7 @@ pub fn layout_rows(
                 &l.label
             };
             let pad = label_width.saturating_sub(label.chars().count());
-            let icon = crate::render::icon_or_letter(&l.icon, label);
+            let icon = crate::render::icon_or(&l.icon, LAYOUT_GLYPH);
             let text = format!("{icon} {label}{}  {}", " ".repeat(pad), l.key);
             (
                 chosen(on, text.trim_end()),
@@ -841,14 +866,17 @@ impl Module for LayoutMode {
     }
     fn render(&mut self) -> String {
         let (current, width) = self.state();
-        // The layout's own glyph from `niructl layouts --json`, when known.
-        let icon = crate::wmstate::cached_layouts()
-            .into_iter()
-            .find(|l| l.name == current)
-            .map(|l| crate::render::icon_or_letter(&l.icon, &l.label))
-            // Plain icons (a font without Nerd glyphs) keep the word.
-            .filter(|i| !i.is_empty() && self.icons.layout != "layout")
-            .unwrap_or_else(|| self.icons.layout.to_string());
+        let per_layout = PER_LAYOUT_ICONS.load(std::sync::atomic::Ordering::Relaxed);
+        // The layout's own glyph from `niructl layouts --json`, when asked for.
+        let own = per_layout
+            .then(|| {
+                crate::wmstate::cached_layouts()
+                    .into_iter()
+                    .find(|l| l.name == current)
+                    .map(|l| l.icon)
+            })
+            .flatten();
+        let icon = layout_module_icon(self.icons.layout, own.as_deref(), per_layout);
         // A binding mode (NIRUWM 0.41) changes what the keys do: say so.
         layout_text(&icon, &current, width.as_deref(), &status::binding_mode())
     }
@@ -890,10 +918,8 @@ impl Module for LayoutMode {
                 } else {
                     &entry.label
                 };
-                lines.push(format!(
-                    "{} {label}",
-                    crate::render::icon_or_letter(&entry.icon, label)
-                ));
+                let icon = crate::render::icon_or(&entry.icon, LAYOUT_GLYPH);
+                lines.push(format!("{icon} {label}").trim_start().to_string());
                 if !entry.description.is_empty() {
                     lines.push(entry.description.clone());
                 }
@@ -980,14 +1006,8 @@ impl WorkMode {
             .into_iter()
             .find(|m| m.name == name)
             .filter(|m| !m.icon.is_empty())
-            .map(|m| {
-                let label = if m.label.is_empty() {
-                    &m.name
-                } else {
-                    &m.label
-                };
-                crate::render::icon_or_letter(&m.icon, label)
-            });
+            .map(|m| crate::render::icon_or(&m.icon, self.icons.mode))
+            .filter(|i| !i.is_empty());
         listed.unwrap_or_else(|| match name {
             "studio" => self.icons.studio.to_string(),
             _ => self.icons.mode.to_string(),
@@ -1031,7 +1051,7 @@ pub fn mode_rows(
             &m.label
         };
         let pad = label_width.saturating_sub(label.chars().count());
-        let icon = crate::render::icon_or_letter(&m.icon, label);
+        let icon = crate::render::icon_or(&m.icon, MODE_GLYPH);
         let mut text = format!("{icon} {label}{}  {}", " ".repeat(pad), m.description);
         if on {
             text.push_str(&format!(" [{}]", crate::wmstate::describe_source(source)));
@@ -4276,6 +4296,7 @@ pub fn build(
     screen: Screen,
 ) -> Vec<Box<dyn Module>> {
     let cfg = &full.bar;
+    set_layout_icon_style(&cfg.layout_icon);
     let mut out: Vec<Box<dyn Module>> = Vec::new();
     for name in &cfg.modules {
         // Visibility flags must remove the module and its click target, not
@@ -4459,6 +4480,34 @@ pub fn month_grid(year: i32, month: u32) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_layout_module_shows_the_classic_glyph_by_default() {
+        // Classic ignores the layout's own glyph.
+        assert_eq!(
+            super::layout_module_icon("\u{f009}", None, false),
+            "\u{f009}"
+        );
+        // Per-layout uses it (every glyph draws before a renderer exists).
+        assert_eq!(
+            super::layout_module_icon("\u{f009}", Some("\u{f0bd8}"), true),
+            "\u{f0bd8}"
+        );
+        // A layout without a glyph keeps the classic one, never a letter.
+        assert_eq!(
+            super::layout_module_icon("\u{f009}", Some(""), true),
+            "\u{f009}"
+        );
+        // Plain icons keep the word.
+        assert_eq!(
+            super::layout_module_icon("layout", Some("\u{f0bd8}"), true),
+            "layout"
+        );
+        assert_eq!(
+            super::layout_text(&super::layout_module_icon("\u{f009}", None, false), "tile", None, ""),
+            "\u{f009} tile"
+        );
+    }
+
 
     #[test]
     fn audio_devices_are_read_and_offered_only_when_there_is_a_choice() {

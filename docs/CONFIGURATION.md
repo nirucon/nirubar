@@ -23,7 +23,7 @@ options have their own optional file: `~/.config/nirubar/config.toml`. Calendar 
 | `brightness` | Backlight percentage; hidden without a readable backlight |
 | `media` | Playing title; right-click play/pause, scroll previous/next, middle-click next player |
 | `powerprofile` | Active power profile; right-click next profile, middle-click launcher selector |
-| `layout` | Current NIRUWM layout with its icon from `niructl layouts --json`; Scroll adds its column width (`scroll 1/2`), and a NIRUWM binding mode is shown after it, as `tile [resize]`. Left click: the quick list, one row per layout (icon, label, key; the current one marked) and, while Scroll is on, the column widths 1/3, 1/2, 2/3 and full and one or two columns. Scroll wheel: next or previous layout (`niructl layout next`/`prev`). Right click: NIRULAYOUT, or the quick list when it is not installed. With NIRUWM 0.43 it follows the `niructl subscribe` event stream; an older NIRUWM keeps the root properties and the fixed list |
+| `layout` | Current NIRUWM layout: one icon and its name (`layout_icon = "per-layout"` uses each layout's icon from `niructl layouts --json`); Scroll adds its column width (`scroll 1/2`), and a NIRUWM binding mode is shown after it, as `tile [resize]`. Left click: the quick list, one row per layout (icon, label, key; the current one marked) and, while Scroll is on, the column widths 1/3, 1/2, 2/3 and full and one or two columns. Scroll wheel: next or previous layout (`niructl layout next`/`prev`). Right click: NIRULAYOUT, or the quick list when it is not installed. With NIRUWM 0.43 it follows the `niructl subscribe` event stream; an older NIRUWM keeps the root properties and the fixed list |
 | `bluetooth` | Adapter/device state; right-click power, middle-click device selector |
 | `updates` | Available package updates; click for details and command |
 | `pulse` | CPU and memory; click for a graph of the last minute |
@@ -149,6 +149,7 @@ title_delay_seconds = 0
 graph_width = 24
 microphone_visibility = "always"
 mode_visibility = "always"
+layout_icon = "classic"
 ```
 
 `tray = true` shows both XEmbed and D-Bus StatusNotifierItem icons on the
@@ -171,6 +172,10 @@ input; missing providers remain visible. `mode_visibility = "active"` hides
 the mode icon while the mode is normal (`always` is the default; any other value
 warns and behaves as `always`). It needs NIRUWM 0.43 or later, which knows the
 key: NIRUWM refuses a `[bar]` table with keys it does not know.
+`layout_icon = "classic"` (default) shows one Font Awesome icon (th-large)
+and the layout's name; `"per-layout"` shows each layout's own Material glyph
+and falls back to the classic icon where no installed font has it. It needs
+NIRUWM 0.43.2 or later.
 
 ### NIRUWM's event stream
 

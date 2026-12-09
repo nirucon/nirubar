@@ -146,17 +146,17 @@ pub fn drawable(icon: &str) -> bool {
     })
 }
 
-/// `icon` when the bar can draw it, else the first letter of `label`
-/// (upper case): never a blank box for a layout or a mode.
-pub fn icon_or_letter(icon: &str, label: &str) -> String {
-    if icon.is_empty() || drawable(icon) {
+/// `icon` when the bar can draw it, else `fallback` (a Font Awesome 4
+/// glyph every NIRUX host has) when that draws, else nothing: never a blank
+/// box and never a lone letter in place of an icon.
+pub fn icon_or(icon: &str, fallback: &str) -> String {
+    if !icon.is_empty() && drawable(icon) {
         return icon.to_string();
     }
-    label
-        .chars()
-        .find(|c| c.is_alphanumeric())
-        .map(|c| c.to_uppercase().collect())
-        .unwrap_or_default()
+    if !fallback.is_empty() && drawable(fallback) {
+        return fallback.to_string();
+    }
+    String::new()
 }
 
 pub struct Renderer {
@@ -851,10 +851,11 @@ mod font_tests {
     }
 
     #[test]
-    fn a_missing_icon_becomes_the_label_letter() {
+    fn a_missing_icon_falls_back_to_the_classic_glyph() {
         // Before any renderer exists every icon counts as drawable.
-        assert_eq!(icon_or_letter("\u{f0bd8}", "Tile"), "\u{f0bd8}");
-        assert_eq!(icon_or_letter("", "Tile"), "");
+        assert_eq!(icon_or("\u{f0bd8}", "\u{f009}"), "\u{f0bd8}");
+        assert_eq!(icon_or("", "\u{f009}"), "\u{f009}");
+        assert_eq!(icon_or("", ""), "");
     }
 }
 
