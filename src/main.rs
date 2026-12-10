@@ -10,6 +10,9 @@
 mod ambient;
 mod audio_monitor;
 mod av;
+// The same file as NIRUWM's; the bar only reads levels.
+#[allow(dead_code)]
+mod backlight;
 mod battery_history;
 mod bluetooth;
 mod calendar;

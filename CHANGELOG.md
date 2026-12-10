@@ -2,6 +2,23 @@
 
 Earlier releases are described in their release notes and commit messages.
 
+## 0.42.0 (2026-12-10)
+
+### Changed
+
+- The `brightness` module shows the backlight on the eye's scale, the same
+  number niructl (NIRUWM 0.45) shows: the exponential curve of
+  `brightnessctl -e` (exponent 4) instead of the linear raw percent. Half the
+  raw range is now about 84 %, and the low end has room for small steps.
+- With NIRUWM's `[brightness] dim_below_floor = true` (the default), 0 to
+  9 % mean "backlight at its floor, picture dimmed in software"; the bar
+  follows the dim through a file niructl writes (an inotify watch on its own
+  folder, no polling). The panel says so below 10 %.
+- The module honours `[brightness] device` (a name or pattern such as
+  `amdgpu_bl*`), as niructl does; empty takes the first device by name.
+- src/backlight.rs is the same file as in NIRUWM, so both compute the percent
+  the same way.
+
 ## 0.41.4 (2026-12-10)
 
 ### Fixed

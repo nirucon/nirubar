@@ -3695,6 +3695,31 @@ impl Module for Pulse {
 /// Laptop backlight level. Hidden automatically on machines without one.
 pub struct Brightness {
     pub icons: status::Icons,
+    /// `[brightness] device` and `dim_below_floor` from the shared config.
+    pub device: String,
+    pub dim_below_floor: bool,
+}
+
+impl Brightness {
+    pub fn new(icons: status::Icons, full: &crate::config::Config) -> Self {
+        let b = &full.brightness;
+        Self {
+            icons,
+            device: b
+                .get("device")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string(),
+            dim_below_floor: b
+                .get("dim_below_floor")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true),
+        }
+    }
+
+    fn percent(&self) -> Option<u32> {
+        status::backlight_percent(&self.device, self.dim_below_floor)
+    }
 }
 
 impl Module for Brightness {
@@ -3709,10 +3734,16 @@ impl Module for Brightness {
         Refresh::OnChange
     }
     fn watches(&self) -> Vec<crate::watch::Watch> {
-        vec![crate::watch::Watch::Uevent("backlight")]
+        // The software dim below the floor is a file niructl writes.
+        let dim = crate::backlight::dim_path();
+        let mut w = vec![crate::watch::Watch::Uevent("backlight")];
+        if let Some(folder) = dim.parent() {
+            w.push(crate::watch::Watch::Folder(folder.to_path_buf()));
+        }
+        w
     }
     fn render(&mut self) -> String {
-        match status::backlight_percent() {
+        match self.percent() {
             Some(percent) => format!("{} {percent}%", self.icons.brightness),
             None => String::new(),
         }
@@ -3720,10 +3751,14 @@ impl Module for Brightness {
     fn popup(&mut self) -> Option<(String, Vec<String>)> {
         Some((
             "Brightness".into(),
-            match status::backlight_percent() {
+            match self.percent() {
                 Some(percent) => vec![
                     format!("{percent}%"),
-                    String::new(),
+                    if self.dim_below_floor && percent < crate::backlight::DIM_ZONE {
+                        "below the backlight floor: dimmed in software".to_string()
+                    } else {
+                        String::new()
+                    },
                     "laptop keys change the backlight".to_string(),
                     "Super+N toggles night light".to_string(),
                 ],
@@ -4410,7 +4445,7 @@ pub fn build(
                 out.push(Box::new(pulse))
             }
             "uptime" => out.push(Box::new(Uptime { icons })),
-            "brightness" => out.push(Box::new(Brightness { icons })),
+            "brightness" => out.push(Box::new(Brightness::new(icons, full))),
             "weather" => out.push(Box::new(WeatherModule::new(full, icons))),
             "notifications" => out.push(Box::new(Notifications::new(icons))),
             "dnd" => out.push(Box::new(Dnd::new(icons))),

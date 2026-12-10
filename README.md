@@ -103,7 +103,7 @@ Add, remove or reorder modules in `[bar] modules`:
 | `media` | Playing title with a progress hairline; right-click play/pause, scroll previous/next |
 | `volume` | Output level or mute; scroll to change, right-click mute, middle-click microphone mute; the panel mutes, sets 25/50/75/100 %, switches the output and opens a mixer |
 | `microphone` | Input mute and gain; right-click mute, scroll gain, middle-click source selector; the panel mutes and switches the input |
-| `brightness` | Backlight percentage; hidden without a readable backlight |
+| `brightness` | Backlight percentage on the eye's scale (as niructl shows it, including NIRUWM's software dim below the backlight floor); hidden without a readable backlight |
 | `display` | This bar's screen position; Open controls for display profiles |
 | `tailscale` | Tailscale peers, only when Tailscale is installed |
 | `network` | Wired link (`!` = link up without a default route) |

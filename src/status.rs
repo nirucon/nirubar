@@ -213,37 +213,26 @@ impl Icons {
     }
 }
 
-/// Backlight percentage from `/sys/class/backlight`, if a device exists.
-pub fn backlight_percent() -> Option<u32> {
-    backlight_in(Path::new("/sys/class/backlight"))
+/// The backlight percent as niructl shows it (0.42.0): the perceptual curve
+/// and the software dim below the hardware floor, for the `[brightness]`
+/// device (empty: the first by name). See `backlight`.
+pub fn backlight_percent(device: &str, dim_below_floor: bool) -> Option<u32> {
+    backlight_in(
+        &crate::backlight::class_dir(),
+        device,
+        dim_below_floor,
+        crate::backlight::read_dim(),
+    )
 }
 
-fn backlight_in(dir: &Path) -> Option<u32> {
-    let mut devices: Vec<_> = std::fs::read_dir(dir)
-        .ok()?
-        .flatten()
-        .map(|e| e.path())
-        .collect();
-    devices.sort();
-    for device in devices {
-        let Some(actual) = std::fs::read_to_string(device.join("brightness"))
-            .ok()
-            .and_then(|s| s.trim().parse::<u64>().ok())
-        else {
-            continue;
-        };
-        let Some(max) = std::fs::read_to_string(device.join("max_brightness"))
-            .ok()
-            .and_then(|s| s.trim().parse::<u64>().ok())
-        else {
-            continue;
-        };
-        if max == 0 {
-            continue;
-        }
-        return Some(((actual.saturating_mul(100) + max / 2) / max).min(100) as u32);
-    }
-    None
+fn backlight_in(dir: &Path, device: &str, dim_below_floor: bool, dim: f64) -> Option<u32> {
+    let d = crate::backlight::find(dir, device)?;
+    Some(crate::backlight::percent(
+        d.raw,
+        d.max,
+        dim_below_floor,
+        dim,
+    ))
 }
 
 /// Aggregate state of every battery in the machine.
@@ -896,7 +885,14 @@ mod tests {
         std::fs::create_dir_all(dir.join("intel_backlight")).unwrap();
         std::fs::write(dir.join("intel_backlight/brightness"), "9600\n").unwrap();
         std::fs::write(dir.join("intel_backlight/max_brightness"), "19200\n").unwrap();
-        assert_eq!(backlight_in(&dir), Some(50));
+        // 0.42.0: the eye's scale (half the raw range is 84 %), with the dim
+        // zone below 10 % like niructl.
+        assert_eq!(backlight_in(&dir, "", false, 1.0), Some(84));
+        assert_eq!(backlight_in(&dir, "", true, 1.0), Some(86));
+        std::fs::write(dir.join("intel_backlight/brightness"), "1\n").unwrap();
+        assert_eq!(backlight_in(&dir, "intel*", true, 0.725), Some(5));
+        assert_eq!(backlight_in(&dir, "intel*", true, 1.0), Some(10));
+        assert_eq!(backlight_in(&dir, "amdgpu*", true, 1.0), None);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
