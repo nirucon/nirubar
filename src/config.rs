@@ -730,19 +730,10 @@ impl Config {
         }
         // The same names NIRUWM accepts; a typo is refused here too, so the two
         // programs can never disagree about a file they share.
-        let known = |name: &String| {
-            matches!(
-                name.as_str(),
-                "tile"
-                    | "left"
-                    | "monocle"
-                    | "centered"
-                    | "centeredfloat"
-                    | "floating"
-                    | "fibonacci"
-                    | "scroll"
-            )
-        };
+        // NIRUWM 0.43 added bstack, bstack-horizontal, deck, grid and
+        // gaplessgrid (and NIRUWM writes the layout a workspace uses back into
+        // this file), so they must be known here as well.
+        let known = |name: &String| KNOWN_LAYOUTS.contains(&name.as_str());
         if let Some(bad) = monitors.layouts.iter().find(|l| !known(l)) {
             return Err(format!("monitors.layouts: unknown layout {bad}").into());
         }
@@ -1381,6 +1372,24 @@ impl Theme {
     }
 }
 
+/// The layout names NIRUWM accepts in `monitors.layouts`: exactly its
+/// `VALID_LAYOUTS` (NIRU Settings' schema test compares the two lists).
+pub const KNOWN_LAYOUTS: &[&str] = &[
+    "tile",
+    "left",
+    "bstack",
+    "bstack-horizontal",
+    "monocle",
+    "deck",
+    "centered",
+    "centeredfloat",
+    "grid",
+    "gaplessgrid",
+    "floating",
+    "fibonacci",
+    "scroll",
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1989,6 +1998,14 @@ action = "terminal"
         assert!(!own.bar.hidden_while_presenting("media", true));
         let none = Config::from_text("[bar]\npresenting_hide = []\n").unwrap();
         assert!(!none.bar.hidden_while_presenting("media", true));
+    }
+
+    #[test]
+    fn every_niruwm_layout_is_accepted_in_monitors_layouts() {
+        let text = "[monitors]\nlayouts = [\"bstack\", \"bstack-horizontal\", \"deck\", \"grid\", \"gaplessgrid\", \"tile\"]\n";
+        assert!(Config::from_text(text).is_ok());
+        let bad = "[monitors]\nlayouts = [\"spiral\"]\n";
+        assert!(Config::from_text(bad).is_err());
     }
 
     #[test]

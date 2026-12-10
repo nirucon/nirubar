@@ -2,6 +2,16 @@
 
 Earlier releases are described in their release notes and commit messages.
 
+## 0.41.4 (2026-12-10)
+
+### Fixed
+
+- `monitors.layouts` (and monitor profiles) accept every layout NIRUWM 0.43
+  knows: bstack, bstack-horizontal, deck, grid and gaplessgrid, and NIRUWM's
+  aliases. Before, a workspace that NIRUWM saved with one of them made the
+  shared configuration file invalid for the bar (`nirubar --check-config`
+  refused it, and so did NIRU Settings when it checked a change).
+
 ## 0.41.3 (2026-12-09)
 
 ### Fixed
