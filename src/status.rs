@@ -8,10 +8,13 @@
 use std::fs;
 use std::path::Path;
 
-/// Nerd Font glyphs with plain ASCII fallbacks.
+/// The bar's icons: Nirufont icons first, the old Font Awesome 4 / Nerd
+/// Font glyphs and plain words as fallbacks.
 ///
 /// The fallback matters on a clean install where the preferred font is
 /// missing: a missing glyph renders as a blank box, which is worse than text.
+/// `choose_icons` picks, per glyph, the first set the loaded font can draw:
+/// [`Icons::nirufont`], then [`Icons::nerd`], then [`Icons::plain`].
 #[derive(Clone, Copy, Debug)]
 pub struct Icons {
     pub battery_full: &'static str,
@@ -20,10 +23,36 @@ pub struct Icons {
     pub battery_low: &'static str,
     pub battery_empty: &'static str,
     pub battery_charging: &'static str,
+    /// The battery by level, 0 to 100 % in steps of 10.
+    pub battery_levels: [&'static str; 11],
+    /// Charging, by level.
+    pub battery_charging_levels: [&'static str; 11],
+    /// On mains power and not charging (a charge limit, or full).
+    pub battery_plugged: &'static str,
+    /// Low (Solid in Nirufont: an alert).
+    pub battery_alert_low: &'static str,
+    /// Critically low (Solid in Nirufont).
+    pub battery_critical: &'static str,
+    /// The kernel does not say what the battery does.
+    pub battery_unknown: &'static str,
     pub wifi: &'static str,
     pub ethernet: &'static str,
     pub wifi_fallback: &'static str,
     pub ethernet_fallback: &'static str,
+    /// Wi-Fi by signal, 0 to 4 bars.
+    pub wifi_levels: [&'static str; 5],
+    /// The radio is off.
+    pub wifi_off: &'static str,
+    /// The radio is on, no network joined.
+    pub wifi_disconnected: &'static str,
+    /// Joined, but no route to the internet.
+    pub wifi_no_internet: &'static str,
+    /// Blocked by a hardware switch.
+    pub wifi_locked: &'static str,
+    /// The adapter cannot be read.
+    pub wifi_error: &'static str,
+    /// A cable without a route to the internet.
+    pub ethernet_no_route: &'static str,
     /// Shown before the update count.
     pub updates: &'static str,
     /// The `pulse` module: a microchip, matching the wifi and battery glyph
@@ -35,6 +64,8 @@ pub struct Icons {
     pub uptime: &'static str,
     /// The `brightness` module.
     pub brightness: &'static str,
+    /// Brightness by level: low, medium, high.
+    pub brightness_levels: [&'static str; 3],
     /// The optional display-count module.
     pub display: &'static str,
     /// The work-mode countdown module.
@@ -45,8 +76,12 @@ pub struct Icons {
     pub layout: &'static str,
     /// The optional microphone module.
     pub microphone: &'static str,
+    /// The microphone is muted (Solid in Nirufont).
+    pub microphone_muted: &'static str,
     /// The optional Tailscale module.
     pub tailscale: &'static str,
+    /// Tailscale is installed but not connected.
+    pub tailscale_off: &'static str,
     /// The Quick Settings launcher entry.
     pub quicksettings: &'static str,
     /// The compact OpenCode agent prompt entry.
@@ -57,27 +92,44 @@ pub struct Icons {
     pub bluetooth: &'static str,
     pub bluetooth_off: &'static str,
     pub bluetooth_connected: &'static str,
-    /// The optional power-profile module.
+    /// A connected device by its kind (BlueZ's icon name).
+    pub bluetooth_headphones: &'static str,
+    pub bluetooth_speaker: &'static str,
+    pub bluetooth_mouse: &'static str,
+    pub bluetooth_keyboard: &'static str,
+    pub bluetooth_phone: &'static str,
+    pub bluetooth_gamepad: &'static str,
+    /// The optional power-profile module (balanced).
     pub powerprofile: &'static str,
-    /// The optional unread-indicator module.
+    pub power_saver: &'static str,
+    pub power_performance: &'static str,
+    /// The optional unread-indicator module (Solid in Nirufont: unread).
     pub notifications: &'static str,
     /// Do Not Disturb off: a normal bell.
     pub dnd_off: &'static str,
-    /// Do Not Disturb on: a slashed bell.
+    /// Do Not Disturb on: a slashed bell (Solid in Nirufont).
     pub dnd_on: &'static str,
     /// The media module's music note.
     pub music: &'static str,
     /// NIRUSEC's shield mark.
     pub nirusec: &'static str,
+    /// NIRUSEC's last check: all well, a warning, a failure (Solid).
+    pub nirusec_ok: &'static str,
+    pub nirusec_warn: &'static str,
+    pub nirusec_fail: &'static str,
     /// A new NIRUX release is available: a download arrow, so it never looks
     /// like the notification or Do Not Disturb bell.
     pub download: &'static str,
     /// NIRUWM scratchpads: a terminal prompt.
     pub scratchpad: &'static str,
+    /// A scratchpad asks for attention (Solid in Nirufont).
+    pub scratchpad_attention: &'static str,
     /// NIRUREMOTE sessions: a desktop screen.
     pub remote: &'static str,
     /// The disk space warning: a hard disk.
     pub disk: &'static str,
+    /// A filesystem nearly full (Solid in Nirufont).
+    pub disk_full: &'static str,
     /// Removable drives: a USB plug.
     pub drives: &'static str,
     /// The focus timer: an hourglass.
@@ -86,8 +138,24 @@ pub struct Icons {
     pub pause: &'static str,
     /// Bluetooth device battery: headphones.
     pub headset: &'static str,
+    /// A headset with a low battery (Solid in Nirufont).
+    pub headset_low: &'static str,
     /// Programs that need a restart after an update: a circular arrow.
     pub restart: &'static str,
+    /// The `tasks` module: background jobs running or waiting.
+    pub tasks: &'static str,
+    /// The `privacy` module: what is in use (Solid in Nirufont).
+    pub privacy_mic: &'static str,
+    pub privacy_camera: &'static str,
+    pub privacy_screen: &'static str,
+    pub privacy_remote: &'static str,
+    /// The `recording` module: recording (Solid), paused, failed (Solid).
+    pub recording: &'static str,
+    pub recording_paused: &'static str,
+    pub recording_failed: &'static str,
+    /// The `dictation` module: listening (Solid) and transcribing.
+    pub dictation: &'static str,
+    pub dictation_busy: &'static str,
     /// The `weather` module. An empty plain fallback means the condition is
     /// written out in words instead.
     pub weather_clear: &'static str,
@@ -96,65 +164,259 @@ pub struct Icons {
     pub weather_rain: &'static str,
     pub weather_snow: &'static str,
     pub weather_storm: &'static str,
+    pub weather_partly: &'static str,
+    pub weather_partly_night: &'static str,
+    pub weather_overcast: &'static str,
+    pub weather_fog: &'static str,
+    pub weather_drizzle: &'static str,
+    pub weather_heavy_rain: &'static str,
 }
 
 impl Icons {
-    /// Nerd Font glyphs.
+    /// Nirufont icons (Outline; Solid for alert and active states).
+    pub fn nirufont() -> Self {
+        use crate::nf::{self, s, solid_s};
+        let battery = [
+            nf::BATTERY_0,
+            nf::BATTERY_10,
+            nf::BATTERY_20,
+            nf::BATTERY_30,
+            nf::BATTERY_40,
+            nf::BATTERY_50,
+            nf::BATTERY_60,
+            nf::BATTERY_70,
+            nf::BATTERY_80,
+            nf::BATTERY_90,
+            nf::BATTERY_100,
+        ]
+        .map(s);
+        let charging = [
+            nf::BATTERY_CHARGING_0,
+            nf::BATTERY_CHARGING_10,
+            nf::BATTERY_CHARGING_20,
+            nf::BATTERY_CHARGING_30,
+            nf::BATTERY_CHARGING_40,
+            nf::BATTERY_CHARGING_50,
+            nf::BATTERY_CHARGING_60,
+            nf::BATTERY_CHARGING_70,
+            nf::BATTERY_CHARGING_80,
+            nf::BATTERY_CHARGING_90,
+            nf::BATTERY_CHARGING_100,
+        ]
+        .map(s);
+        Self {
+            battery_full: s(nf::BATTERY_FULL),
+            battery_high: s(nf::BATTERY_80),
+            battery_medium: s(nf::BATTERY_50),
+            battery_low: s(nf::BATTERY_20),
+            battery_empty: s(nf::BATTERY_0),
+            battery_charging: s(nf::BATTERY_CHARGING_50),
+            battery_levels: battery,
+            battery_charging_levels: charging,
+            battery_plugged: s(nf::BATTERY_PLUGGED),
+            battery_alert_low: solid_s(nf::BATTERY_LOW),
+            battery_critical: solid_s(nf::BATTERY_CRITICAL),
+            battery_unknown: s(nf::BATTERY_UNKNOWN),
+            wifi: s(nf::WIFI_4),
+            ethernet: s(nf::ETHERNET),
+            wifi_fallback: "wifi",
+            ethernet_fallback: "net",
+            wifi_levels: [nf::WIFI_0, nf::WIFI_1, nf::WIFI_2, nf::WIFI_3, nf::WIFI_4].map(s),
+            wifi_off: s(nf::WIFI_OFF),
+            wifi_disconnected: s(nf::WIFI_DISCONNECTED),
+            wifi_no_internet: s(nf::WIFI_NO_INTERNET),
+            wifi_locked: s(nf::WIFI_LOCK),
+            wifi_error: solid_s(nf::WIFI_ERROR),
+            ethernet_no_route: s(nf::ETHERNET_NO_ROUTE),
+            updates: s(nf::UPDATES_AVAILABLE),
+            cpu: s(nf::CPU),
+            sun: s(nf::SUNRISE),
+            uptime: s(nf::UPTIME),
+            brightness: s(nf::BRIGHTNESS),
+            brightness_levels: [
+                nf::BRIGHTNESS_LOW,
+                nf::BRIGHTNESS_MEDIUM,
+                nf::BRIGHTNESS_HIGH,
+            ]
+            .map(s),
+            display: s(nf::DISPLAY),
+            mode: s(nf::MODE_NORMAL),
+            studio: solid_s(nf::MODE_STUDIO),
+            layout: s(nf::LAYOUT),
+            microphone: s(nf::MIC),
+            microphone_muted: solid_s(nf::MIC_OFF),
+            tailscale: s(nf::TAILSCALE),
+            tailscale_off: s(nf::TAILSCALE_OFF),
+            quicksettings: s(nf::QUICK_SETTINGS),
+            agent: s(nf::AGENT),
+            share: s(nf::SHARE_INBOX),
+            bluetooth: s(nf::BLUETOOTH),
+            bluetooth_off: s(nf::BLUETOOTH_OFF),
+            bluetooth_connected: s(nf::BLUETOOTH_CONNECTED),
+            bluetooth_headphones: s(nf::BLUETOOTH_HEADPHONES),
+            bluetooth_speaker: s(nf::BLUETOOTH_SPEAKER),
+            bluetooth_mouse: s(nf::BLUETOOTH_MOUSE),
+            bluetooth_keyboard: s(nf::BLUETOOTH_KEYBOARD),
+            bluetooth_phone: s(nf::BLUETOOTH_PHONE),
+            bluetooth_gamepad: s(nf::BLUETOOTH_GAMEPAD),
+            powerprofile: s(nf::POWER_BALANCED),
+            power_saver: s(nf::POWER_SAVER),
+            power_performance: s(nf::POWER_PERFORMANCE),
+            notifications: solid_s(nf::BELL_BADGE),
+            dnd_off: s(nf::BELL),
+            dnd_on: solid_s(nf::DND),
+            music: s(nf::MUSIC_NOTE),
+            nirusec: s(nf::SHIELD),
+            nirusec_ok: s(nf::SHIELD_CHECK),
+            nirusec_warn: s(nf::SHIELD_WARN),
+            nirusec_fail: solid_s(nf::SHIELD_OFF),
+            download: s(nf::NIRUX_UPDATE),
+            scratchpad: s(nf::SCRATCHPAD),
+            scratchpad_attention: solid_s(nf::SCRATCHPAD_ATTENTION),
+            remote: s(nf::REMOTE),
+            disk: s(nf::DISK_WARN),
+            disk_full: solid_s(nf::DISK_FULL),
+            drives: s(nf::USB),
+            timer: s(nf::TIMER),
+            pause: s(nf::TIMER_PAUSED),
+            headset: s(nf::HEADSET),
+            headset_low: solid_s(nf::HEADSET_LOW_BATTERY),
+            restart: s(nf::RESTART_NEEDED),
+            tasks: s(nf::TASK_RUNNING),
+            privacy_mic: solid_s(nf::PRIVACY_MIC),
+            privacy_camera: solid_s(nf::PRIVACY_CAMERA),
+            privacy_screen: solid_s(nf::PRIVACY_SCREEN),
+            privacy_remote: solid_s(nf::PRIVACY_REMOTE),
+            recording: solid_s(nf::RECORD),
+            recording_paused: s(nf::RECORD_PAUSED),
+            recording_failed: solid_s(nf::RECORD_FAILED),
+            dictation: solid_s(nf::DICTATION_RECORDING),
+            dictation_busy: s(nf::DICTATION_BUSY),
+            weather_clear: s(nf::WEATHER_CLEAR),
+            weather_night: s(nf::WEATHER_CLEAR_NIGHT),
+            weather_cloud: s(nf::WEATHER_CLOUD),
+            weather_rain: s(nf::WEATHER_RAIN),
+            weather_snow: s(nf::WEATHER_SNOW),
+            weather_storm: s(nf::WEATHER_STORM),
+            weather_partly: s(nf::WEATHER_PARTLY_CLOUDY),
+            weather_partly_night: s(nf::WEATHER_PARTLY_CLOUDY_NIGHT),
+            weather_overcast: s(nf::WEATHER_OVERCAST),
+            weather_fog: s(nf::WEATHER_FOG),
+            weather_drizzle: s(nf::WEATHER_DRIZZLE),
+            weather_heavy_rain: s(nf::WEATHER_HEAVY_RAIN),
+        }
+    }
+
+    /// Nerd Font glyphs: the fallback without Nirufont.
     ///
     /// All of these live in the Font Awesome block that every Nerd Font
     /// generation ships. Nerd Font 3 moved some Material Design icons (such as
     /// `\u{f796}` for ethernet) into a range older builds lack, so only the
     /// stable block is used here.
     pub fn nerd() -> Self {
+        let full = "\u{f240}"; // nf-fa-battery_full
+        let high = "\u{f241}"; // battery three quarters
+        let medium = "\u{f242}"; // battery half
+        let low = "\u{f243}"; // battery quarter
+        let empty = "\u{f244}"; // battery empty
+        let bolt = "\u{f0e7}"; // bolt
         Self {
-            battery_full: "\u{f240}",     // nf-fa-battery_full
-            battery_high: "\u{f241}",     // battery three quarters
-            battery_medium: "\u{f242}",   // battery half
-            battery_low: "\u{f243}",      // battery quarter
-            battery_empty: "\u{f244}",    // battery empty
-            battery_charging: "\u{f0e7}", // bolt
-            wifi: "\u{f1eb}",             // nf-fa-wifi
-            ethernet: "\u{f0ac}",         // nf-fa-globe (stable across versions)
+            battery_full: full,
+            battery_high: high,
+            battery_medium: medium,
+            battery_low: low,
+            battery_empty: empty,
+            battery_charging: bolt,
+            battery_levels: [
+                empty, low, low, low, medium, medium, medium, high, high, full, full,
+            ],
+            battery_charging_levels: [bolt; 11],
+            battery_plugged: "\u{f1e6}", // nf-fa-plug
+            battery_alert_low: low,
+            battery_critical: empty,
+            battery_unknown: medium,
+            wifi: "\u{f1eb}",     // nf-fa-wifi
+            ethernet: "\u{f0ac}", // nf-fa-globe (stable across versions)
             wifi_fallback: "wifi",
             ethernet_fallback: "net",
+            wifi_levels: ["\u{f1eb}"; 5],
+            wifi_off: "\u{f1eb}",
+            wifi_disconnected: "\u{f1eb}",
+            wifi_no_internet: "\u{f1eb}",
+            wifi_locked: "\u{f1eb}",
+            wifi_error: "\u{f1eb}",
+            ethernet_no_route: "\u{f0ac}",
             updates: "\u{f021}", // nf-fa-refresh, stable across Nerd Font versions
             cpu: "\u{f2db}",     // nf-fa-microchip
             sun: "\u{f185}",     // nf-fa-sun_o
             uptime: "\u{f017}",  // nf-fa-clock_o
             brightness: "\u{f185}", // sun; brightness is a display property
-            display: "\u{f108}", // nf-fa-desktop
-            mode: "\u{f017}",    // clock face
-            studio: "\u{f025}",  // nf-fa-headphones
-            layout: "\u{f009}",  // nf-fa-th-large
+            brightness_levels: ["\u{f185}"; 3],
+            display: "\u{f108}",    // nf-fa-desktop
+            mode: "\u{f017}",       // clock face
+            studio: "\u{f025}",     // nf-fa-headphones
+            layout: "\u{f009}",     // nf-fa-th-large
             microphone: "\u{f130}", // nf-fa-microphone
-            bluetooth: "\u{f293}", // nf-fa-bluetooth
-            bluetooth_off: "\u{f294}", // nf-fa-bluetooth_b (Font Awesome 4)
+            microphone_muted: "\u{f130}",
+            bluetooth: "\u{f293}",           // nf-fa-bluetooth
+            bluetooth_off: "\u{f294}",       // nf-fa-bluetooth_b (Font Awesome 4)
             bluetooth_connected: "\u{f293}", // nf-fa-bluetooth
+            bluetooth_headphones: "\u{f293}",
+            bluetooth_speaker: "\u{f293}",
+            bluetooth_mouse: "\u{f293}",
+            bluetooth_keyboard: "\u{f293}",
+            bluetooth_phone: "\u{f293}",
+            bluetooth_gamepad: "\u{f293}",
             tailscale: "\u{f0e8}", // nf-fa-sitemap (mesh)
+            tailscale_off: "\u{f0e8}",
             quicksettings: "\u{f013}", // nf-fa-cog
-            agent: "\u{f17b}",   // nf-fa-android: a small friendly robot
-            share: "\u{f1d8}",   // nf-fa-paper-plane
-            powerprofile: "\u{f0e7}", // bolt
+            agent: "\u{f17b}",         // nf-fa-android: a small friendly robot
+            share: "\u{f1d8}",         // nf-fa-paper-plane
+            powerprofile: "\u{f0e7}",  // bolt
+            power_saver: "\u{f0e7}",
+            power_performance: "\u{f0e7}",
             notifications: "\u{f0f3}", // nf-fa-bell
-            dnd_off: "\u{f0f3}", // nf-fa-bell
-            dnd_on: "\u{f1f6}",  // nf-fa-bell_slash
-            music: "\u{f001}",   // nf-fa-music
-            nirusec: "\u{f132}", // nf-fa-shield
-            download: "\u{f019}", // nf-fa-download
+            dnd_off: "\u{f0f3}",       // nf-fa-bell
+            dnd_on: "\u{f1f6}",        // nf-fa-bell_slash
+            music: "\u{f001}",         // nf-fa-music
+            nirusec: "\u{f132}",       // nf-fa-shield
+            nirusec_ok: "\u{f132}",
+            nirusec_warn: "\u{f132}",
+            nirusec_fail: "\u{f132}",
+            download: "\u{f019}",   // nf-fa-download
             scratchpad: "\u{f120}", // nf-fa-terminal
-            remote: "\u{f108}",  // nf-fa-desktop
-            disk: "\u{f0a0}",    // nf-fa-hdd_o
+            scratchpad_attention: "\u{f120}",
+            remote: "\u{f108}", // nf-fa-desktop
+            disk: "\u{f0a0}",   // nf-fa-hdd_o
+            disk_full: "\u{f0a0}",
             drives: "\u{f287}",  // nf-fa-usb
             timer: "\u{f252}",   // nf-fa-hourglass_half
             pause: "\u{f04c}",   // nf-fa-pause
             headset: "\u{f025}", // nf-fa-headphones
+            headset_low: "\u{f025}",
             restart: "\u{f021}", // nf-fa-refresh
+            tasks: "tasks",
+            privacy_mic: "\u{25cf}",
+            privacy_camera: "\u{25cf}",
+            privacy_screen: "\u{25cf}",
+            privacy_remote: "\u{25cf}",
+            recording: "\u{25cf}",
+            recording_paused: "\u{25cb}",
+            recording_failed: "\u{25cf}",
+            dictation: "\u{25cf}",
+            dictation_busy: "\u{2026}",
             weather_clear: "\u{f185}", // nf-fa-sun_o
             weather_night: "\u{f186}", // nf-fa-moon_o
             weather_cloud: "\u{f0c2}", // nf-fa-cloud
-            weather_rain: "\u{f0e9}", // nf-fa-umbrella
-            weather_snow: "\u{f2dc}", // nf-fa-snowflake_o
+            weather_rain: "\u{f0e9}",  // nf-fa-umbrella
+            weather_snow: "\u{f2dc}",  // nf-fa-snowflake_o
             weather_storm: "\u{f0e7}", // nf-fa-bolt
+            weather_partly: "\u{f0c2}",
+            weather_partly_night: "\u{f0c2}",
+            weather_overcast: "\u{f0c2}",
+            weather_fog: "\u{f0c2}",
+            weather_drizzle: "\u{f0e9}",
+            weather_heavy_rain: "\u{f0e9}",
         }
     }
 
@@ -167,49 +429,293 @@ impl Icons {
             battery_low: "[- ]",
             battery_empty: "[  ]",
             battery_charging: "+",
+            battery_levels: [
+                "[  ]", "[- ]", "[- ]", "[- ]", "[-#]", "[-#]", "[-#]", "[#-]", "[#-]", "[##]",
+                "[##]",
+            ],
+            battery_charging_levels: ["+"; 11],
+            battery_plugged: "+",
+            battery_alert_low: "[- ]",
+            battery_critical: "[  ]",
+            battery_unknown: "[-#]",
             wifi: "wifi",
             ethernet: "net",
             wifi_fallback: "wifi",
             ethernet_fallback: "net",
+            wifi_levels: ["wifi"; 5],
+            wifi_off: "wifi",
+            wifi_disconnected: "wifi",
+            wifi_no_internet: "wifi",
+            wifi_locked: "wifi",
+            wifi_error: "wifi",
+            ethernet_no_route: "net",
             updates: "upd",
             cpu: "cpu",
             sun: "sun",
             uptime: "up",
             brightness: "bri",
+            brightness_levels: ["bri"; 3],
             display: "disp",
             mode: "mode",
             studio: "rec",
             layout: "layout",
             microphone: "mic",
+            microphone_muted: "mic",
             bluetooth: "bt",
             bluetooth_off: "bt off",
             bluetooth_connected: "bt",
+            bluetooth_headphones: "bt",
+            bluetooth_speaker: "bt",
+            bluetooth_mouse: "bt",
+            bluetooth_keyboard: "bt",
+            bluetooth_phone: "bt",
+            bluetooth_gamepad: "bt",
             tailscale: "ts",
+            tailscale_off: "ts",
             quicksettings: "q",
             agent: "agent",
             share: "share",
             powerprofile: "pwr",
+            power_saver: "pwr",
+            power_performance: "pwr",
             notifications: "ntf",
             dnd_off: "dnd",
             dnd_on: "DND",
             music: "mus",
             nirusec: "sec",
+            nirusec_ok: "sec",
+            nirusec_warn: "sec",
+            nirusec_fail: "sec",
             download: "new",
             scratchpad: ">_",
+            scratchpad_attention: ">_",
             remote: "rd",
             disk: "disk",
+            disk_full: "disk",
             drives: "usb",
             timer: "tmr",
             pause: "||",
             headset: "hs",
+            headset_low: "hs",
             restart: "restart",
+            tasks: "tasks",
+            privacy_mic: "\u{25cf}",
+            privacy_camera: "\u{25cf}",
+            privacy_screen: "\u{25cf}",
+            privacy_remote: "\u{25cf}",
+            recording: "\u{25cf}",
+            recording_paused: "\u{25cb}",
+            recording_failed: "\u{25cf}",
+            dictation: "\u{25cf}",
+            dictation_busy: "\u{2026}",
             weather_clear: "",
             weather_night: "",
             weather_cloud: "",
             weather_rain: "",
             weather_snow: "",
             weather_storm: "",
+            weather_partly: "",
+            weather_partly_night: "",
+            weather_overcast: "",
+            weather_fog: "",
+            weather_drizzle: "",
+            weather_heavy_rain: "",
         }
+    }
+
+    /// True when `icon` is a Nirufont icon (the first set was drawable).
+    pub fn is_nirufont(icon: &str) -> bool {
+        icon.chars()
+            .next()
+            .is_some_and(nirukit::text::is_nirufont_icon)
+    }
+
+    /// Per glyph: the Nirufont icon when `ok` says the bar draws it, else the
+    /// Nerd Font glyph, else the plain words. The weather icons go as one
+    /// set (a sun beside a written-out "rain" reads as two styles).
+    pub fn choose(ok: impl Fn(&str) -> bool) -> Self {
+        let n = Self::nirufont();
+        let f = Self::nerd();
+        let p = Self::plain();
+        let pick = |a: &'static str, b: &'static str, c: &'static str| {
+            if ok(a) {
+                a
+            } else if ok(b) {
+                b
+            } else {
+                c
+            }
+        };
+        let pick_arr = |a: &[&'static str], b: &[&'static str], c: &[&'static str], i: usize| {
+            pick(a[i], b[i], c[i])
+        };
+        macro_rules! each {
+            ($($f:ident),* $(,)?) => {
+                Self {
+                    $($f: pick(n.$f, f.$f, p.$f),)*
+                    battery_levels: std::array::from_fn(|i| {
+                        pick_arr(&n.battery_levels, &f.battery_levels, &p.battery_levels, i)
+                    }),
+                    battery_charging_levels: std::array::from_fn(|i| {
+                        pick_arr(
+                            &n.battery_charging_levels,
+                            &f.battery_charging_levels,
+                            &p.battery_charging_levels,
+                            i,
+                        )
+                    }),
+                    wifi_levels: std::array::from_fn(|i| {
+                        pick_arr(&n.wifi_levels, &f.wifi_levels, &p.wifi_levels, i)
+                    }),
+                    brightness_levels: std::array::from_fn(|i| {
+                        pick_arr(&n.brightness_levels, &f.brightness_levels, &p.brightness_levels, i)
+                    }),
+                    wifi_fallback: p.wifi_fallback,
+                    ethernet_fallback: p.ethernet_fallback,
+                    weather_clear: n.weather_clear,
+                    weather_night: n.weather_night,
+                    weather_cloud: n.weather_cloud,
+                    weather_rain: n.weather_rain,
+                    weather_snow: n.weather_snow,
+                    weather_storm: n.weather_storm,
+                    weather_partly: n.weather_partly,
+                    weather_partly_night: n.weather_partly_night,
+                    weather_overcast: n.weather_overcast,
+                    weather_fog: n.weather_fog,
+                    weather_drizzle: n.weather_drizzle,
+                    weather_heavy_rain: n.weather_heavy_rain,
+                }
+            };
+        }
+        let mut out = each!(
+            battery_full,
+            battery_high,
+            battery_medium,
+            battery_low,
+            battery_empty,
+            battery_charging,
+            battery_plugged,
+            battery_alert_low,
+            battery_critical,
+            battery_unknown,
+            wifi,
+            ethernet,
+            wifi_off,
+            wifi_disconnected,
+            wifi_no_internet,
+            wifi_locked,
+            wifi_error,
+            ethernet_no_route,
+            updates,
+            cpu,
+            sun,
+            uptime,
+            brightness,
+            display,
+            mode,
+            studio,
+            layout,
+            microphone,
+            microphone_muted,
+            tailscale,
+            tailscale_off,
+            quicksettings,
+            agent,
+            share,
+            bluetooth,
+            bluetooth_off,
+            bluetooth_connected,
+            bluetooth_headphones,
+            bluetooth_speaker,
+            bluetooth_mouse,
+            bluetooth_keyboard,
+            bluetooth_phone,
+            bluetooth_gamepad,
+            powerprofile,
+            power_saver,
+            power_performance,
+            notifications,
+            dnd_off,
+            dnd_on,
+            music,
+            nirusec,
+            nirusec_ok,
+            nirusec_warn,
+            nirusec_fail,
+            download,
+            scratchpad,
+            scratchpad_attention,
+            remote,
+            disk,
+            disk_full,
+            drives,
+            timer,
+            pause,
+            headset,
+            headset_low,
+            restart,
+            tasks,
+            privacy_mic,
+            privacy_camera,
+            privacy_screen,
+            privacy_remote,
+            recording,
+            recording_paused,
+            recording_failed,
+            dictation,
+            dictation_busy,
+        );
+        let weather = |s: &Self| {
+            [
+                s.weather_clear,
+                s.weather_night,
+                s.weather_cloud,
+                s.weather_rain,
+                s.weather_snow,
+                s.weather_storm,
+                s.weather_partly,
+                s.weather_partly_night,
+                s.weather_overcast,
+                s.weather_fog,
+                s.weather_drizzle,
+                s.weather_heavy_rain,
+            ]
+            .iter()
+            .all(|g| ok(g))
+        };
+        let w = if weather(&n) {
+            n
+        } else if weather(&f) {
+            f
+        } else {
+            p
+        };
+        out.weather_clear = w.weather_clear;
+        out.weather_night = w.weather_night;
+        out.weather_cloud = w.weather_cloud;
+        out.weather_rain = w.weather_rain;
+        out.weather_snow = w.weather_snow;
+        out.weather_storm = w.weather_storm;
+        out.weather_partly = w.weather_partly;
+        out.weather_partly_night = w.weather_partly_night;
+        out.weather_overcast = w.weather_overcast;
+        out.weather_fog = w.weather_fog;
+        out.weather_drizzle = w.weather_drizzle;
+        out.weather_heavy_rain = w.weather_heavy_rain;
+        // Without the Font Awesome glyph, the plain arrow when the font has it.
+        if out.restart == p.restart && ok("\u{21bb}") {
+            out.restart = "\u{21bb}";
+        }
+        // The off and connected marks of Font Awesome: without them the
+        // plain Bluetooth rune stands in (the off state then reads dimmed,
+        // the connected one in the accent).
+        if out.bluetooth_off == p.bluetooth_off && ok(f.bluetooth) {
+            out.bluetooth_off = f.bluetooth;
+        }
+        if out.bluetooth_connected == p.bluetooth_connected && ok(f.bluetooth) {
+            out.bluetooth_connected = f.bluetooth;
+        }
+        out
     }
 }
 
@@ -524,20 +1030,43 @@ pub fn wifi_state() -> WifiState {
 }
 
 /// Wi-Fi text for the bar. Empty on machines with no wireless adapter.
+///
+/// With Nirufont the icon shows the signal in bars and has its own drawing
+/// for off, blocked by a switch and not connected; the old glyph adds a `!`
+/// instead.
 pub fn wifi_text(state: WifiState, icons: &Icons, use_icons: bool) -> String {
     if !state.present {
         return String::new();
     }
-    let icon = if use_icons {
-        icons.wifi
-    } else {
+    let icon = if !use_icons {
         icons.wifi_fallback
+    } else if state.connected {
+        wifi_level(icons, state.signal)
+    } else if state.hard_blocked {
+        icons.wifi_locked
+    } else if state.soft_blocked || !state.powered {
+        icons.wifi_off
+    } else {
+        icons.wifi_disconnected
     };
-    if state.connected {
+    if state.connected || Icons::is_nirufont(icon) {
         icon.to_string()
     } else {
         format!("{icon} !")
     }
+}
+
+/// The Wi-Fi icon for a signal in percent (four bars without a reading).
+pub fn wifi_level(icons: &Icons, signal: Option<u8>) -> &'static str {
+    let bars = match signal {
+        None => 4,
+        Some(80..) => 4,
+        Some(60..=79) => 3,
+        Some(40..=59) => 2,
+        Some(20..=39) => 1,
+        Some(_) => 0,
+    };
+    icons.wifi_levels[bars]
 }
 
 pub fn wifi_detail(state: WifiState) -> Vec<String> {
@@ -759,17 +1288,21 @@ pub fn network_wired() -> Option<NetworkState> {
 }
 
 /// Format the battery segment, e.g. ` 87%` or `+ 42%` while charging.
+///
+/// With Nirufont the icon follows the level in steps of 10 %, charging or
+/// not, and shows full, plugged in (not charging), low and critical (both
+/// Solid) and an unknown state; the old glyphs keep their five levels.
 pub fn battery_text(b: &Battery, icons: &Icons) -> String {
-    let icon = if b.charging {
-        icons.battery_charging
-    } else {
-        match b.percent {
-            90..=100 => icons.battery_full,
-            65..=89 => icons.battery_high,
-            35..=64 => icons.battery_medium,
-            10..=34 => icons.battery_low,
-            _ => icons.battery_empty,
-        }
+    let step = usize::from(b.percent.min(100)).saturating_add(5) / 10;
+    let icon = match b.state {
+        BatteryState::Charging | BatteryState::Mixed => icons.battery_charging_levels[step],
+        BatteryState::Full if b.percent >= 95 => icons.battery_full,
+        BatteryState::Full => icons.battery_plugged,
+        BatteryState::Unknown if Icons::is_nirufont(icons.battery_unknown) => icons.battery_unknown,
+        _ if b.charging => icons.battery_charging_levels[step],
+        _ if b.percent <= crate::module::BATTERY_CRITICAL => icons.battery_critical,
+        _ if b.percent <= crate::module::BATTERY_LOW => icons.battery_alert_low,
+        _ => icons.battery_levels[step],
     };
     format!("{icon} {}%", b.percent)
 }
@@ -782,23 +1315,15 @@ pub fn network_text(state: Option<NetworkState>, icons: &Icons, use_icons: bool)
     let Some(state) = state else {
         return String::new();
     };
-    let icon = match state.link {
-        Link::Wifi => {
-            if use_icons {
-                icons.wifi
-            } else {
-                icons.wifi_fallback
-            }
-        }
-        Link::Ethernet => {
-            if use_icons {
-                icons.ethernet
-            } else {
-                icons.ethernet_fallback
-            }
-        }
+    let icon = match (state.link, use_icons, state.route) {
+        (Link::Wifi, false, _) => icons.wifi_fallback,
+        (Link::Ethernet, false, _) => icons.ethernet_fallback,
+        (Link::Wifi, true, true) => icons.wifi,
+        (Link::Wifi, true, false) => icons.wifi_no_internet,
+        (Link::Ethernet, true, true) => icons.ethernet,
+        (Link::Ethernet, true, false) => icons.ethernet_no_route,
     };
-    if state.route {
+    if state.route || Icons::is_nirufont(icon) {
         icon.to_string()
     } else {
         format!("{icon} !")

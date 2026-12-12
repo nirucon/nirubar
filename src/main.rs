@@ -29,6 +29,7 @@ mod layout;
 mod media_monitor;
 mod microphone;
 mod module;
+mod nf;
 mod nirux_update;
 mod objects;
 mod popup;
@@ -1922,7 +1923,9 @@ impl Bar {
                 } else {
                     (muted, bg)
                 };
-                let label = self.workspaces.names[i].clone();
+                // Old Font Awesome labels get their Nirufont icon, and a
+                // Nirufont icon the font lacks its old glyph.
+                let label = crate::nf::workspace_label(&self.workspaces.names[i]);
                 let text_x = x + (cell - self.renderer.width(&label)) / 2;
                 self.renderer
                     .text(&self.c, self.gc, text_x, &label, colour, cell_bg, x + cell)?;
@@ -4411,227 +4414,14 @@ fn set_strut(
     Ok(())
 }
 
-/// Pick the icon set the font can actually draw, per glyph.
+/// Pick the icon set the font can actually draw, per glyph: Nirufont, then
+/// the old Font Awesome / Nerd Font glyph, then plain words.
 fn choose_icons(renderer: &render::Renderer, want_icons: bool) -> status::Icons {
+    crate::nf::set_enabled(want_icons);
     if !want_icons {
         return status::Icons::plain();
     }
-    let nerd = status::Icons::nerd();
-    let plain = status::Icons::plain();
-    let ok = |g: &str| g.chars().all(|ch| renderer.has_glyph(ch));
-    // The weather glyphs go as one set: a sun beside a written-out "rain"
-    // would read as two different styles.
-    let weather = [
-        nerd.weather_clear,
-        nerd.weather_night,
-        nerd.weather_cloud,
-        nerd.weather_rain,
-        nerd.weather_snow,
-        nerd.weather_storm,
-    ]
-    .iter()
-    .all(|g| ok(g));
-    let w = if weather { nerd } else { plain };
-    status::Icons {
-        weather_clear: w.weather_clear,
-        weather_night: w.weather_night,
-        weather_cloud: w.weather_cloud,
-        weather_rain: w.weather_rain,
-        weather_snow: w.weather_snow,
-        weather_storm: w.weather_storm,
-        battery_full: if ok(nerd.battery_full) {
-            nerd.battery_full
-        } else {
-            plain.battery_full
-        },
-        battery_high: if ok(nerd.battery_high) {
-            nerd.battery_high
-        } else {
-            plain.battery_high
-        },
-        battery_medium: if ok(nerd.battery_medium) {
-            nerd.battery_medium
-        } else {
-            plain.battery_medium
-        },
-        battery_low: if ok(nerd.battery_low) {
-            nerd.battery_low
-        } else {
-            plain.battery_low
-        },
-        battery_empty: if ok(nerd.battery_empty) {
-            nerd.battery_empty
-        } else {
-            plain.battery_empty
-        },
-        battery_charging: if ok(nerd.battery_charging) {
-            nerd.battery_charging
-        } else {
-            plain.battery_charging
-        },
-        wifi: if ok(nerd.wifi) { nerd.wifi } else { plain.wifi },
-        ethernet: if ok(nerd.ethernet) {
-            nerd.ethernet
-        } else {
-            plain.ethernet
-        },
-        wifi_fallback: plain.wifi_fallback,
-        ethernet_fallback: plain.ethernet_fallback,
-        updates: if ok(nerd.updates) {
-            nerd.updates
-        } else {
-            plain.updates
-        },
-        cpu: if ok(nerd.cpu) { nerd.cpu } else { plain.cpu },
-        sun: if ok(nerd.sun) { nerd.sun } else { plain.sun },
-        uptime: if ok(nerd.uptime) {
-            nerd.uptime
-        } else {
-            plain.uptime
-        },
-        brightness: if ok(nerd.brightness) {
-            nerd.brightness
-        } else {
-            plain.brightness
-        },
-        display: if ok(nerd.display) {
-            nerd.display
-        } else {
-            plain.display
-        },
-        mode: if ok(nerd.mode) { nerd.mode } else { plain.mode },
-        studio: if ok(nerd.studio) {
-            nerd.studio
-        } else {
-            plain.studio
-        },
-        layout: if ok(nerd.layout) {
-            nerd.layout
-        } else {
-            plain.layout
-        },
-        microphone: if ok(nerd.microphone) {
-            nerd.microphone
-        } else {
-            plain.microphone
-        },
-        bluetooth: if ok(nerd.bluetooth) {
-            nerd.bluetooth
-        } else {
-            plain.bluetooth
-        },
-        // The off and connected marks are newer Nerd Font glyphs: without
-        // them the plain Bluetooth rune stands in (the off state then reads
-        // dimmed, the connected one in the accent).
-        bluetooth_off: if ok(nerd.bluetooth_off) {
-            nerd.bluetooth_off
-        } else if ok(nerd.bluetooth) {
-            nerd.bluetooth
-        } else {
-            plain.bluetooth_off
-        },
-        bluetooth_connected: if ok(nerd.bluetooth_connected) {
-            nerd.bluetooth_connected
-        } else if ok(nerd.bluetooth) {
-            nerd.bluetooth
-        } else {
-            plain.bluetooth_connected
-        },
-        tailscale: if ok(nerd.tailscale) {
-            nerd.tailscale
-        } else {
-            plain.tailscale
-        },
-        quicksettings: if ok(nerd.quicksettings) {
-            nerd.quicksettings
-        } else {
-            plain.quicksettings
-        },
-        agent: if ok(nerd.agent) {
-            nerd.agent
-        } else {
-            plain.agent
-        },
-        share: if ok(nerd.share) {
-            nerd.share
-        } else {
-            plain.share
-        },
-        powerprofile: if ok(nerd.powerprofile) {
-            nerd.powerprofile
-        } else {
-            plain.powerprofile
-        },
-        notifications: if ok(nerd.notifications) {
-            nerd.notifications
-        } else {
-            plain.notifications
-        },
-        music: if ok(nerd.music) {
-            nerd.music
-        } else {
-            plain.music
-        },
-        nirusec: if ok(nerd.nirusec) {
-            nerd.nirusec
-        } else {
-            plain.nirusec
-        },
-        download: if ok(nerd.download) {
-            nerd.download
-        } else {
-            plain.download
-        },
-        scratchpad: if ok(nerd.scratchpad) {
-            nerd.scratchpad
-        } else {
-            plain.scratchpad
-        },
-        remote: if ok(nerd.remote) {
-            nerd.remote
-        } else {
-            plain.remote
-        },
-        disk: if ok(nerd.disk) { nerd.disk } else { plain.disk },
-        drives: if ok(nerd.drives) {
-            nerd.drives
-        } else {
-            plain.drives
-        },
-        timer: if ok(nerd.timer) {
-            nerd.timer
-        } else {
-            plain.timer
-        },
-        pause: if ok(nerd.pause) {
-            nerd.pause
-        } else {
-            plain.pause
-        },
-        headset: if ok(nerd.headset) {
-            nerd.headset
-        } else {
-            plain.headset
-        },
-        // Without the Nerd Font glyph, the plain arrow when the font has it.
-        restart: if ok(nerd.restart) {
-            nerd.restart
-        } else if ok("\u{21bb}") {
-            "\u{21bb}"
-        } else {
-            plain.restart
-        },
-        dnd_off: if ok(nerd.dnd_off) {
-            nerd.dnd_off
-        } else {
-            plain.dnd_off
-        },
-        dnd_on: if ok(nerd.dnd_on) {
-            nerd.dnd_on
-        } else {
-            plain.dnd_on
-        },
-    }
+    status::Icons::choose(|g| g.chars().all(|ch| renderer.has_glyph(ch)))
 }
 
 /// Tell a running bar that the shared config changed.

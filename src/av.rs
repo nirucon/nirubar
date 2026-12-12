@@ -294,6 +294,16 @@ pub struct VolumeIcons {
 }
 
 impl VolumeIcons {
+    /// Nirufont: the speaker by level, a Solid crossed speaker when muted.
+    pub fn nirufont() -> Self {
+        use crate::nf;
+        Self {
+            high: nf::s(nf::VOLUME_HIGH),
+            medium: nf::s(nf::VOLUME_MEDIUM),
+            low: nf::s(nf::VOLUME_LOW),
+            muted: nf::solid_s(nf::VOLUME_MUTE),
+        }
+    }
     pub fn nerd() -> Self {
         Self {
             high: "\u{f028}",   // nf-fa-volume_up
@@ -548,27 +558,30 @@ pub fn handle_key(name: &str) -> bool {
     }
 }
 
-/// Build the icons the font can draw.
+/// Build the icons the font can draw: per glyph Nirufont, then the Font
+/// Awesome glyph, then the word.
 pub fn volume_icons(renderer_has: impl Fn(char) -> bool, want_nerd: bool) -> VolumeIcons {
+    let nirufont = VolumeIcons::nirufont();
     let nerd = VolumeIcons::nerd();
     let plain = VolumeIcons::plain();
     if !want_nerd {
         return plain;
     }
     let ok = |s: &str| s.chars().all(&renderer_has);
+    let pick = |a: &'static str, b: &'static str, c: &'static str| {
+        if ok(a) {
+            a
+        } else if ok(b) {
+            b
+        } else {
+            c
+        }
+    };
     VolumeIcons {
-        high: if ok(nerd.high) { nerd.high } else { plain.high },
-        medium: if ok(nerd.medium) {
-            nerd.medium
-        } else {
-            plain.medium
-        },
-        low: if ok(nerd.low) { nerd.low } else { plain.low },
-        muted: if ok(nerd.muted) {
-            nerd.muted
-        } else {
-            plain.muted
-        },
+        high: pick(nirufont.high, nerd.high, plain.high),
+        medium: pick(nirufont.medium, nerd.medium, plain.medium),
+        low: pick(nirufont.low, nerd.low, plain.low),
+        muted: pick(nirufont.muted, nerd.muted, plain.muted),
     }
 }
 

@@ -8,6 +8,9 @@ pub struct Device {
     pub name: String,
     pub connected: bool,
     pub battery: Option<u32>,
+    /// BlueZ's icon name (`audio-headset`, `input-mouse`, `phone` ...);
+    /// empty when unknown.
+    pub kind: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -59,6 +62,7 @@ fn parse(text: &str) -> Snapshot {
             },
             connected: fields[2] == "true",
             battery: fields[3].parse().ok(),
+            kind: String::new(),
         });
     }
     Snapshot {
@@ -116,6 +120,7 @@ fn from_objects(objects: &crate::objects::Objects) -> Snapshot {
                 name,
                 connected: flag(o, DEVICE, "Connected"),
                 battery: number(o, "org.bluez.Battery1", "Percentage").map(|n| n.min(100) as u32),
+                kind: text(o, DEVICE, "Icon").to_string(),
             }
         })
         .collect();
@@ -185,12 +190,27 @@ pub fn text(snapshot: &Snapshot, icons: &crate::status::Icons) -> String {
         [] => icons.bluetooth.to_string(),
         [one] => {
             let name: String = one.name.chars().take(12).collect();
+            let icon = device_icon(&one.kind, icons);
             match one.battery {
-                Some(b) => format!("{} {name} {b}%", icons.bluetooth_connected),
-                None => format!("{} {name}", icons.bluetooth_connected),
+                Some(b) => format!("{icon} {name} {b}%"),
+                None => format!("{icon} {name}"),
             }
         }
         many => format!("{} {}", icons.bluetooth_connected, many.len()),
+    }
+}
+
+/// The icon for a connected device by its BlueZ icon name: headphones,
+/// speaker, mouse, keyboard, phone, gamepad; the connected mark otherwise.
+pub fn device_icon(kind: &str, icons: &crate::status::Icons) -> &'static str {
+    match kind {
+        "audio-headset" | "audio-headphones" => icons.bluetooth_headphones,
+        "audio-card" | "audio-speakers" => icons.bluetooth_speaker,
+        "input-mouse" | "input-tablet" => icons.bluetooth_mouse,
+        "input-keyboard" => icons.bluetooth_keyboard,
+        "phone" => icons.bluetooth_phone,
+        "input-gaming" => icons.bluetooth_gamepad,
+        _ => icons.bluetooth_connected,
     }
 }
 

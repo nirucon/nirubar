@@ -45,7 +45,8 @@ static LOOKUP: Mutex<
     )>,
 > = Mutex::new(None);
 
-/// The best installed font file for `ch` by fontconfig's charset: a Nerd
+/// The best installed font file for `ch` by fontconfig's charset: for a
+/// Nirufont icon a Nirufont (Mono Regular first), for an old glyph a Nerd
 /// Font (Mono, Regular, JetBrainsMono first) over anything else. Unknown
 /// characters are looked up by a worker thread, so a frame never waits
 /// for `fc-list`: until the answer is in, the caller draws its fallback,
@@ -99,14 +100,23 @@ fn fc_list_file(ch: char) -> Option<String> {
         .output()
         .ok()
         .filter(|o| o.status.success())
-        .and_then(|o| best_font_file(&String::from_utf8_lossy(&o.stdout)))
+        .and_then(|o| best_font_file(&String::from_utf8_lossy(&o.stdout), ch))
 }
 
 /// The file to draw an icon from, of the files fontconfig listed.
-fn best_font_file(list: &str) -> Option<String> {
+fn best_font_file(list: &str, ch: char) -> Option<String> {
+    let nirufont_icon = nirukit::text::is_nirufont_icon(ch);
     let score = |f: &str| {
         let name = f.rsplit('/').next().unwrap_or(f);
         let mut s = 0;
+        // Nirufont icons sit on Nirufont Mono's cell grid; the Solid
+        // drawings are in every Nirufont file too.
+        if nirufont_icon && name.starts_with("Nirufont") {
+            s += 16;
+            if name.starts_with("NirufontMono-") || name.starts_with("NirufontIcons-") {
+                s += 1;
+            }
+        }
         if name.contains("NerdFont") || name.contains("Nerd Font") {
             s += 8;
         }
@@ -364,6 +374,10 @@ impl Renderer {
         if !is_icon(ch) {
             return 1;
         }
+        // Nirufont icons are drawn on the mono grid: 1 or 2 cells by design.
+        if let Some(n) = nirukit::icons::cells(ch) {
+            return i16::from(n);
+        }
         if let Some(n) = self.icon_cells.borrow().get(&ch) {
             return *n;
         }
@@ -490,11 +504,15 @@ impl Renderer {
             if ch.is_control() {
                 continue;
             }
-            if pen.saturating_add(self.advance) > clip {
+            // A wide icon (two cells) is centred in them, as on the bar.
+            let cells = self.cells(ch);
+            let span = cells.saturating_mul(self.advance);
+            if pen.saturating_add(span) > clip {
                 break;
             }
-            self.glyph(c, gc, ch, pen, None, baseline, colour, background)?;
-            pen = pen.saturating_add(self.advance);
+            let centre = (cells > 1).then_some(span);
+            self.glyph(c, gc, ch, pen, centre, baseline, colour, background)?;
+            pen = pen.saturating_add(span);
         }
         Ok(())
     }
@@ -828,8 +846,11 @@ const SYMBOL_FILES: &[&str] = &[
     "/usr/share/fonts/font-awesome/fontawesome-webfont.ttf",
 ];
 
-/// fontconfig, when it is installed, knows the system best.
-const MONO: &str = "JetBrainsMono Nerd Font,DejaVu Sans Mono:style=Regular";
+/// fontconfig, when it is installed, knows the system best. Nirufont Mono
+/// is the suite's font (with its icons merged in); the fonts after it are
+/// the fallback for a computer without it.
+const MONO: &str =
+    "Nirufont Mono,JetBrainsMono Nerd Font,JetBrains Mono,DejaVu Sans Mono:style=Regular";
 /// The usual paths, across distributions. A machine with the bar and no
 /// fontconfig still gets a bar.
 const MONO_FILES: &[&str] = &[
@@ -879,10 +900,27 @@ mod font_tests {
                     /h/.local/share/fonts/JetBrainsMonoNerdFontMono-Regular.ttf\n\
                     /h/.local/share/fonts/JetBrainsMonoNerdFontPropo-Regular.ttf\n";
         assert_eq!(
-            best_font_file(list).as_deref(),
+            best_font_file(list, '\u{f009}').as_deref(),
             Some("/h/.local/share/fonts/JetBrainsMonoNerdFontMono-Regular.ttf")
         );
-        assert_eq!(best_font_file(""), None);
+        assert_eq!(best_font_file("", '\u{f009}'), None);
+    }
+
+    #[test]
+    fn nirufont_icons_come_from_nirufont_first() {
+        let list = "/h/.local/share/fonts/JetBrainsMonoNerdFontMono-Regular.ttf\n\
+                    /usr/share/fonts/nirufont/NirufontSans-Regular.ttf\n\
+                    /usr/share/fonts/nirufont/NirufontMono-Regular.ttf\n\
+                    /usr/share/fonts/nirufont/NirufontMono-Bold.ttf\n";
+        assert_eq!(
+            best_font_file(list, nirukit::icons::BATTERY_60).as_deref(),
+            Some("/usr/share/fonts/nirufont/NirufontMono-Regular.ttf")
+        );
+        // An old glyph keeps the Nerd Font.
+        assert_eq!(
+            best_font_file(list, '\u{f240}').as_deref(),
+            Some("/h/.local/share/fonts/JetBrainsMonoNerdFontMono-Regular.ttf")
+        );
     }
 
     #[test]

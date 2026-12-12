@@ -166,15 +166,22 @@ On high-DPI displays the bar reads `Xft.dpi` at startup and scales `font_size`,
 `bar_height` and `bar.cell_width`. Set `NIRU_UI_SCALE` (for example `1.25`) to
 override detection, or `1` to disable it. The value is bounded to 0.75 to 2.5.
 
-`tags` accepts words or glyphs, for example `["web", "code", "chat"]` or a
-Nerd Font code point. `microphone_visibility = "muted"` hides a healthy unmuted
+`tags` accepts words or glyphs, for example `["web", "code", "chat"]`, a
+Nirufont icon code point or an old Font Awesome code point (drawn as its
+Nirufont icon when Nirufont is installed; `workspace_layout = 2` does this).
+`icons = true` (default) picks per glyph a Nirufont icon, else the old Font
+Awesome / Nerd Font glyph, else the plain word; the text font is Nirufont Mono
+unless `font_path` names another (Nirufont icons then still come from
+Nirufont Icons). `microphone_visibility = "muted"` hides a healthy unmuted
 input; missing providers remain visible. `mode_visibility = "active"` hides
 the mode icon while the mode is normal (`always` is the default; any other value
 warns and behaves as `always`). It needs NIRUWM 0.43 or later, which knows the
 key: NIRUWM refuses a `[bar]` table with keys it does not know.
-`layout_icon = "classic"` (default) shows one Font Awesome icon (th-large)
-and the layout's name; `"per-layout"` shows each layout's own Material glyph
-and falls back to the classic icon where no installed font has it. It needs
+`layout_icon = "classic"` (default) shows one layout icon (Nirufont's
+`layout`, else Font Awesome's th-large) and the layout's name; `"per-layout"`
+shows each layout's own Nirufont icon (`layout-tile`, `layout-monocle`,
+`scroll-1-2` for Scroll at half width ...), without Nirufont NIRUWM's Material
+glyph, and the classic icon where no installed font has either. It needs
 NIRUWM 0.43.2 or later.
 
 ### NIRUWM's event stream

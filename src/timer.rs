@@ -467,6 +467,10 @@ impl Timer {
             }
             Run::Idle => icon.to_string(),
             Run::Running { end } => format!("{icon} {}", clock(end.saturating_sub(now()))),
+            // Nirufont has a paused timer: one icon instead of two.
+            Run::Paused { left } if crate::status::Icons::is_nirufont(pause) => {
+                format!("{pause} {}", clock(left))
+            }
             Run::Paused { left } => format!("{icon} {pause} {}", clock(left)),
         }
     }

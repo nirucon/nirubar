@@ -581,8 +581,8 @@ pub struct Battery {
 }
 
 /// At or below this, discharging, the battery turns red and says so once.
-const BATTERY_LOW: u8 = 15;
-const BATTERY_CRITICAL: u8 = 7;
+pub(crate) const BATTERY_LOW: u8 = 15;
+pub(crate) const BATTERY_CRITICAL: u8 = 7;
 
 /// One notice per discharge, whichever bar sees it first: a marker file in
 /// the runtime folder, removed when the battery charges again.
@@ -782,6 +782,15 @@ pub fn layout_text(icon: &str, name: &str, width: Option<&str>, binding: &str) -
     text
 }
 
+/// A layout's icon in a panel: Nirufont's by the layout's name, else the
+/// glyph NIRUWM lists, else the classic layout glyph.
+fn layout_entry_icon(l: &crate::wmstate::LayoutEntry) -> String {
+    crate::nf::layout(&l.name, None)
+        .and_then(crate::nf::usable)
+        .map(String::from)
+        .unwrap_or_else(|| crate::render::icon_or(&l.icon, LAYOUT_GLYPH))
+}
+
 /// The quick list's rows: every layout (icon, label, key; the current one
 /// marked), then Scroll's column controls when Scroll is on.
 pub fn layout_rows(
@@ -804,7 +813,7 @@ pub fn layout_rows(
                 &l.label
             };
             let pad = label_width.saturating_sub(label.chars().count());
-            let icon = crate::render::icon_or(&l.icon, LAYOUT_GLYPH);
+            let icon = layout_entry_icon(l);
             let text = format!("{icon} {label}{}  {}", " ".repeat(pad), l.key);
             (
                 chosen(on, text.trim_end()),
@@ -818,6 +827,10 @@ pub fn layout_rows(
                 "Column width: full".to_string()
             } else {
                 format!("Column width: {w}")
+            };
+            let label = match crate::nf::layout("scroll", Some(w)).and_then(crate::nf::usable) {
+                Some(icon) => format!("{icon} {label}"),
+                None => label,
             };
             rows.push((
                 chosen(width == Some(w), &label),
@@ -876,7 +889,14 @@ impl Module for LayoutMode {
                     .map(|l| l.icon)
             })
             .flatten();
-        let icon = layout_module_icon(self.icons.layout, own.as_deref(), per_layout);
+        // Nirufont has an icon for every layout and Scroll column width.
+        let nirufont = per_layout
+            .then(|| crate::nf::layout(&current, width.as_deref()))
+            .flatten()
+            .and_then(crate::nf::usable)
+            .map(String::from);
+        let icon = nirufont
+            .unwrap_or_else(|| layout_module_icon(self.icons.layout, own.as_deref(), per_layout));
         // A binding mode (NIRUWM 0.41) changes what the keys do: say so.
         layout_text(&icon, &current, width.as_deref(), &status::binding_mode())
     }
@@ -918,7 +938,7 @@ impl Module for LayoutMode {
                 } else {
                     &entry.label
                 };
-                let icon = crate::render::icon_or(&entry.icon, LAYOUT_GLYPH);
+                let icon = layout_entry_icon(entry);
                 lines.push(format!("{icon} {label}").trim_start().to_string());
                 if !entry.description.is_empty() {
                     lines.push(entry.description.clone());
@@ -1002,6 +1022,19 @@ impl WorkMode {
             // Plain icons: the mode's name in words.
             return name.to_string();
         }
+        // Nirufont: the mode's own icon, Solid while a mode is on.
+        let nirufont = crate::nf::mode(name)
+            .map(|c| {
+                if name == "normal" {
+                    c
+                } else {
+                    crate::nf::solid(c)
+                }
+            })
+            .and_then(crate::nf::usable);
+        if let Some(icon) = nirufont {
+            return icon.to_string();
+        }
         let listed = crate::wmstate::cached_modes()
             .into_iter()
             .find(|m| m.name == name)
@@ -1051,7 +1084,10 @@ pub fn mode_rows(
             &m.label
         };
         let pad = label_width.saturating_sub(label.chars().count());
-        let icon = crate::render::icon_or(&m.icon, MODE_GLYPH);
+        let icon = crate::nf::mode(&m.name)
+            .and_then(crate::nf::usable)
+            .map(String::from)
+            .unwrap_or_else(|| crate::render::icon_or(&m.icon, MODE_GLYPH));
         let mut text = format!("{icon} {label}{}  {}", " ".repeat(pad), m.description);
         if on {
             text.push_str(&format!(" [{}]", crate::wmstate::describe_source(source)));
@@ -1420,7 +1456,11 @@ impl Module for Tailscale {
     }
     fn render(&mut self) -> String {
         let snapshot = self.snapshot.get();
-        tailscale::text(snapshot.as_ref(), self.icons.tailscale, self.use_icons)
+        let icon = match snapshot.as_ref() {
+            Some(s) if s.backend != "Running" => self.icons.tailscale_off,
+            _ => self.icons.tailscale,
+        };
+        tailscale::text(snapshot.as_ref(), icon, self.use_icons)
     }
     fn refresh(&self) -> Refresh {
         Refresh::OnChange
@@ -1606,7 +1646,18 @@ impl Module for Nirusec {
                 });
             }
         }
-        self.icons.nirusec.to_string()
+        let state = cache
+            .as_ref()
+            .and_then(|value| value.get("state"))
+            .and_then(|value| value.as_str())
+            .unwrap_or("");
+        match state {
+            "ok" | "good" | "secure" => self.icons.nirusec_ok,
+            "warn" | "warning" => self.icons.nirusec_warn,
+            "fail" | "failed" | "error" | "bad" | "critical" | "off" => self.icons.nirusec_fail,
+            _ => self.icons.nirusec,
+        }
+        .to_string()
     }
     fn refresh(&self) -> Refresh {
         // The cache is looked at (and a stale one refreshed) each minute.
@@ -1887,7 +1938,13 @@ impl Module for PowerProfile {
         Side::Right
     }
     fn render(&mut self) -> String {
-        crate::powerprofile::text(&self.monitor.snapshot(), self.icons.powerprofile)
+        let snapshot = self.monitor.snapshot();
+        let icon = match snapshot.active.as_deref() {
+            Some("power-saver") => self.icons.power_saver,
+            Some("performance") => self.icons.power_performance,
+            _ => self.icons.powerprofile,
+        };
+        crate::powerprofile::text(&snapshot, icon)
     }
     fn popup(&mut self) -> Option<(String, Vec<String>)> {
         Some((
@@ -2079,7 +2136,14 @@ impl Module for Dictation {
     }
     fn render(&mut self) -> String {
         self.view = self.reader.view();
-        crate::dictation::text(self.view, self.reader.agent()).to_string()
+        let text = crate::dictation::text(self.view, self.reader.agent());
+        // Nirufont: the listening microphone (Solid) and the busy one.
+        let text = crate::nf::swap_lead(
+            text,
+            "\u{25cf}",
+            crate::nf::solid(crate::nf::DICTATION_RECORDING),
+        );
+        crate::nf::swap_lead(&text, "\u{2026}", crate::nf::DICTATION_BUSY)
     }
     fn tint(&self) -> Tint {
         match self.view {
@@ -2119,6 +2183,30 @@ impl Module for Dictation {
 /// It also shows when this machine is being viewed through NIRUREMOTE (who
 /// and what, from `niruremote host sessions --json`), with a Disconnect row
 /// per session.
+/// The privacy dot, or with Nirufont one Solid icon per kind in use:
+/// microphone, camera, screen and remote viewers.
+fn privacy_text(usage: &crate::privacy::Usage) -> String {
+    let dot = crate::privacy::text(usage);
+    if dot.is_empty() {
+        return String::new();
+    }
+    let icons: String = [
+        (!usage.microphone.is_empty(), crate::nf::PRIVACY_MIC),
+        (!usage.camera.is_empty(), crate::nf::PRIVACY_CAMERA),
+        (!usage.screen.is_empty(), crate::nf::PRIVACY_SCREEN),
+        (!usage.remote.is_empty(), crate::nf::PRIVACY_REMOTE),
+    ]
+    .iter()
+    .filter(|(on, _)| *on)
+    .filter_map(|(_, icon)| crate::nf::usable(crate::nf::solid(*icon)))
+    .collect();
+    if icons.is_empty() {
+        dot.to_string()
+    } else {
+        icons
+    }
+}
+
 pub struct Privacy {
     monitor: crate::privacy::Monitor,
     dictation: crate::dictation::Reader,
@@ -2168,7 +2256,7 @@ impl Module for Privacy {
     }
     fn render(&mut self) -> String {
         self.reread();
-        crate::privacy::text(&self.usage).to_string()
+        privacy_text(&self.usage)
     }
     fn tint(&self) -> Tint {
         Tint::Alert
@@ -2363,7 +2451,12 @@ impl Module for Scratchpad {
         let slots = crate::scratchpad::current();
         self.shown = slots.iter().any(|s| s.shown);
         self.urgent = slots.iter().any(|s| s.urgent);
-        let text = crate::scratchpad::text(self.icons.scratchpad, &slots);
+        let icon = if self.urgent {
+            self.icons.scratchpad_attention
+        } else {
+            self.icons.scratchpad
+        };
+        let text = crate::scratchpad::text(icon, &slots);
         // A scratchpad that asks for attention is marked, also in the text
         // so it reads without colour.
         if self.urgent && !text.is_empty() {
@@ -2420,7 +2513,18 @@ impl Module for Recording {
     fn render(&mut self) -> String {
         let text = crate::recording::text();
         self.running = text.starts_with("● rec ");
-        text
+        // Nirufont: recording (Solid), paused, failed (Solid).
+        let lead = if text.starts_with("● rec ") {
+            crate::nf::solid(crate::nf::RECORD)
+        } else if text.starts_with("● failed") {
+            crate::nf::solid(crate::nf::RECORD_FAILED)
+        } else if text.starts_with("● recover") {
+            crate::nf::RECORD_FAILED
+        } else {
+            crate::nf::RECORD_PAUSED
+        };
+        let text = crate::nf::swap_lead(&text, "\u{25cf}", lead);
+        crate::nf::swap_lead(&text, "\u{25cb}", crate::nf::RECORD_PAUSED)
     }
     fn popup(&mut self) -> Option<(String, Vec<String>)> {
         Some(("NIRUCLIP recording".into(), crate::recording::detail()))
@@ -2469,11 +2573,12 @@ impl Module for Microphone {
         Refresh::OnChange
     }
     fn render(&mut self) -> String {
-        crate::microphone::text(
-            &self.monitor.snapshot(),
-            self.icons.microphone,
-            &self.visibility,
-        )
+        let snapshot = self.monitor.snapshot();
+        let icon = match snapshot {
+            crate::microphone::Snapshot::Ready { muted: true, .. } => self.icons.microphone_muted,
+            _ => self.icons.microphone,
+        };
+        crate::microphone::text(&snapshot, icon, &self.visibility)
     }
     fn popup(&mut self) -> Option<(String, Vec<String>)> {
         Some((
@@ -3071,7 +3176,15 @@ impl Module for Disk {
         Refresh::OnChange
     }
     fn render(&mut self) -> String {
-        crate::disk::text(&crate::disk::snapshot(), self.warn, self.icons.disk)
+        let usages = crate::disk::snapshot();
+        // Nearly full (95 % or more, or past a higher warning): Solid.
+        let full = !crate::disk::over(&usages, self.warn.max(95)).is_empty();
+        let icon = if full {
+            self.icons.disk_full
+        } else {
+            self.icons.disk
+        };
+        crate::disk::text(&usages, self.warn, icon)
     }
     fn tint(&self) -> Tint {
         Tint::Alert
@@ -3349,7 +3462,13 @@ impl Module for Headset {
         }
     }
     fn render(&mut self) -> String {
-        crate::headset::text(&self.monitor.devices(), self.icons.headset)
+        let devices = self.monitor.devices();
+        let icon = if crate::headset::low(&devices) {
+            self.icons.headset_low
+        } else {
+            self.icons.headset
+        };
+        crate::headset::text(&devices, icon)
     }
     fn tint(&self) -> Tint {
         if crate::headset::low(&self.monitor.devices()) {
@@ -3744,7 +3863,14 @@ impl Module for Brightness {
     }
     fn render(&mut self) -> String {
         match self.percent() {
-            Some(percent) => format!("{} {percent}%", self.icons.brightness),
+            Some(percent) => {
+                let icon = match percent {
+                    0..=33 => self.icons.brightness_levels[0],
+                    34..=66 => self.icons.brightness_levels[1],
+                    _ => self.icons.brightness_levels[2],
+                };
+                format!("{icon} {percent}%")
+            }
             None => String::new(),
         }
     }
@@ -4244,7 +4370,11 @@ impl Module for Tasks {
         if self.active == 0 {
             String::new()
         } else {
-            format!("tasks {}", self.active)
+            format!(
+                "{} {}",
+                crate::nf::or(crate::nf::TASK_RUNNING, "tasks"),
+                self.active
+            )
         }
     }
 

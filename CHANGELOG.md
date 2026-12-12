@@ -2,6 +2,49 @@
 
 Earlier releases are described in their release notes and commit messages.
 
+## 0.43.0 (2026-12-12)
+
+### Changed
+
+- Nirufont is the bar's look. The text font is Nirufont Mono (through
+  NIRUKIT 0.11) and every module draws its icons from Nirufont's icon set:
+  workspaces, layout (every layout and Scroll width), mode, display, battery
+  (0 to 100 % in steps of 10, charging, full, plugged in, low, critical,
+  unknown), network and Wi-Fi (signal in bars, off, blocked, not connected,
+  no internet), Tailscale (on, off), Bluetooth (off, on, connected, and the
+  device kind: headphones, speaker, mouse, keyboard, phone, gamepad), volume,
+  microphone, media, brightness (low, medium, high), sun, weather (clear,
+  partly cloudy, overcast, fog, drizzle, rain, heavy rain, snow, storm, day
+  and night), updates, NIRUX update, restart, disk, drives, timer (running,
+  paused), power profile (saver, balanced, performance), notifications, Do
+  Not Disturb, Quick Settings, NIRUSEC (ok, warning, critical), agent, share,
+  remote, scratchpad, dictation, privacy (microphone, camera, screen, remote
+  viewers), recording (recording, paused, failed), uptime, pulse and tasks,
+  and the layout and mode panels.
+- Icons are Outline; alert and active states are Solid: a muted microphone or
+  speaker, low and critical battery, unread notifications, Do Not Disturb on,
+  an active work mode, privacy in use, recording, listening dictation, a
+  scratchpad asking for attention, a nearly full disk, a headset with a low
+  battery, a failed recording, a critical NIRUSEC check.
+- The old fonts stay as fallback, per glyph against the font actually loaded:
+  a Nirufont icon the font cannot draw becomes the old Font Awesome 4 / Nerd
+  Font glyph, then the plain word, as before. `icons = false` still gives
+  plain ASCII labels. A `font_path` font keeps its text, and Nirufont icons
+  then come from Nirufont Icons when Nirufont is installed.
+- Old settings map onto Nirufont: `layout_icon = "per-layout"` uses Nirufont's
+  per-layout icons (no Nerd Fonts 3 needed), and the Font Awesome workspace
+  glyphs of `workspace_layout = 2` or a hand-written `tags` list are drawn as
+  their Nirufont icons (ws-web, ws-code, ws-chat, ws-terminal, ws-mail,
+  ws-folder ...). Every config key is accepted as before.
+- Icon widths: a Nirufont icon takes exactly its 1 or 2 cells on the bar and
+  in panels (panel lines now give a wide icon two cells too), so nothing
+  overlaps or shifts. The fontconfig lookup for an icon the text font lacks
+  prefers a Nirufont file for Nirufont icons and a Nerd Font for old glyphs.
+- With Nirufont, the Wi-Fi, network and timer states have their own icons, so
+  the `!` after an unrouted link and the separate pause glyph are only used
+  with the old glyphs.
+- NIRUKIT 0.11.0 (from 0.5.0).
+
 ## 0.42.0 (2026-12-10)
 
 ### Changed

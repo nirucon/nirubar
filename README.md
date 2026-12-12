@@ -50,7 +50,10 @@ where a real control view exists, the panel hands over to NIRU Launcher.
 - Optional providers per module: `playerctl` (media), PipeWire's `pw-dump`
   (volume, microphone, privacy; `pactl`, `wpctl` or `amixer` without it), BlueZ (Bluetooth), `power-profiles-daemon`
   (power profiles), `tailscale` (Tailscale), `picom` (transparency).
-- A Nerd Font for icons; set `icons = false` for plain ASCII labels.
+- Nirufont (installed by NIRUX) for text and icons: the bar uses Nirufont
+  Mono and its icons by default. Without it the bar falls back per glyph to
+  JetBrains Mono / a Nerd Font or Font Awesome 4 glyph, then to plain words;
+  set `icons = false` for plain ASCII labels.
 - Building from source: a Rust toolchain (`cargo`).
 
 ## Installation
@@ -250,8 +253,10 @@ After editing, press `Super+R` or run `niructl reload`.
 
 ## Troubleshooting
 
-- **Icons show as boxes.** The font lacks Nerd Font glyphs; install one or set
-  `icons = false`.
+- **Icons show as boxes.** No installed font has the icon. Install Nirufont
+  (`nirux doctor` checks it), or a Nerd Font for the old glyphs, or set
+  `icons = false`. A `font_path` font without the icons still gets them from
+  Nirufont Icons when Nirufont is installed.
 - **The bar is not transparent.** Transparency needs a compositor (picom);
   without one the bar stays opaque.
 - **A module is missing.** Modules without a provider hide themselves

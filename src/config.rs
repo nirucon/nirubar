@@ -145,11 +145,13 @@ pub struct Bar {
     /// the mode is normal, `active` only while another mode is on. An
     /// unknown value warns and behaves as `always`.
     pub mode_visibility: String,
-    /// The `layout` module's icon: `classic` (default) shows one Font
-    /// Awesome glyph (th-large) and the layout's name; `per-layout` shows
-    /// each layout's own Material glyph (needs Nerd Fonts 3) and falls back
-    /// to the classic glyph where no font has it. Unknown values behave as
-    /// `classic`.
+    /// The `layout` module's icon: `classic` (default) shows one layout
+    /// icon (Nirufont's `layout`, else Font Awesome's th-large) and the
+    /// layout's name; `per-layout` shows each layout's own Nirufont icon
+    /// (`layout-tile`, `layout-monocle`, `scroll-1-3` and so on). Without
+    /// Nirufont it uses NIRUWM's Material glyph (needs Nerd Fonts 3) and
+    /// falls back to the classic glyph where no font has it. Unknown values
+    /// behave as `classic`.
     pub layout_icon: String,
     /// Workspace labels shown instead of 1..9.
     pub tags: Vec<String>,
@@ -171,8 +173,9 @@ pub struct Bar {
     /// Show a dedicated Wi-Fi segment when an adapter is present. The segment
     /// opens the Wi-Fi selector, including while the radio is off.
     pub wifi: bool,
-    /// Use Nerd Font glyphs. When the configured font lacks them, set this to
-    /// false for plain ASCII labels.
+    /// Use icons: Nirufont icons, else the old Font Awesome / Nerd Font
+    /// glyphs, each checked against the loaded font. `false` gives plain
+    /// ASCII labels.
     pub icons: bool,
     /// Characters kept from the media title before an ellipsis.
     pub media_width: usize,

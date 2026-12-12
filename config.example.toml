@@ -262,8 +262,10 @@ microphone_visibility = "always" # "always" or "muted"
 # The mode icon: "always" (default) also shows it while the mode is normal,
 # "active" only while another mode is on. Needs NIRUWM 0.43 or later.
 # mode_visibility = "always"
-# The layout icon: "classic" (default) is one Font Awesome icon and the
-# layout's name; "per-layout" uses each layout's own glyph (Nerd Fonts 3).
+# The layout icon: "classic" (default) is one layout icon and the layout's
+# name; "per-layout" uses each layout's own Nirufont icon (layout-tile,
+# layout-monocle, scroll-1-3 ...). Without Nirufont: NIRUWM's Nerd Fonts 3
+# glyph, else the classic Font Awesome icon.
 # Needs NIRUWM 0.43.2 or later.
 # layout_icon = "classic"
 # Left: information. Right: mute. Scroll: gain (never unmutes).
@@ -273,8 +275,10 @@ microphone_visibility = "always" # "always" or "muted"
 # Numbered (default):
 tags = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
 #
-# Icon labels: comment out the numbered line and uncomment this one. Use a
-# Nerd Font; the bar falls back to text per glyph. Super+1…0 still selects
+# Icon labels: comment out the numbered line and uncomment this one. The bar
+# draws each of these Font Awesome glyphs as its Nirufont icon (ws-web,
+# ws-code, ws-chat ...) and keeps the old glyph without Nirufont; a Nirufont
+# icon code point (U+100000 and up) works too. Super+1…0 still selects
 # workspace 1…10.
 # tags = ["\uf015", "\uf121", "\uf086", "\uf0c0", "\uf001", "\uf03d", "\uf0f3", "\uf0ac", "\uf013", "\uf02d"]
 #
@@ -297,7 +301,8 @@ date_format = "%Y-%m-%d"
 time_format = "%H:%M"
 # Separator between status modules.
 separator = "|"
-# Use Nerd Font glyphs for battery and network. Falls back per glyph.
+# Use icons: Nirufont icons, else the old Font Awesome / Nerd Font glyphs,
+# else plain words, chosen per glyph. false gives plain ASCII labels.
 icons = true
 # Clicking a module opens a small panel with more detail.
 popups = true
