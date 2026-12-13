@@ -1691,8 +1691,10 @@ fn reading_panels_stay_open_past_the_global_timeout_and_quick_panels_close() {
     bump_config_serial(&c, root, 2);
     thread::sleep(Duration::from_millis(500));
     open();
+    // The clock's panel has rows (a note, the timer): a panel with rows
+    // stays at least 10 s, then the override closes it.
     assert!(
-        closes_within(Duration::from_secs(3)),
+        closes_within(Duration::from_secs(13)),
         "the calendar override closes the panel"
     );
     std::fs::write(&config, shared("uptime")).unwrap();
