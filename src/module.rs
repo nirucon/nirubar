@@ -288,6 +288,11 @@ pub trait Module {
     /// Called after `controls` started its command (a click, Return or the
     /// panel footer), so the module can look again sooner.
     fn controlled(&mut self) {}
+    /// True once when a background probe for the panel's rows (a Wi-Fi
+    /// scan, `du`) brought something new: the bar draws the open panel again.
+    fn menu_changed(&mut self) -> bool {
+        false
+    }
     /// A left click runs `controls` directly, and a right click opens the
     /// panel instead.
     fn panel_on_right(&self) -> bool {
@@ -1438,6 +1443,9 @@ impl Module for Display {
             "displays",
         )
     }
+    fn menu_changed(&mut self) -> bool {
+        self.layouts.take_changed()
+    }
     fn controlled(&mut self) {
         self.layouts.kick();
     }
@@ -1579,6 +1587,9 @@ impl Module for Tailscale {
             crate::menus::present("tailscale"),
         );
         crate::menus::finish(rows, "tailscale")
+    }
+    fn menu_changed(&mut self) -> bool {
+        self.menu.take_changed()
     }
     fn controlled(&mut self) {
         self.menu.kick();
@@ -1896,6 +1907,9 @@ impl Module for Wifi {
     }
     fn actions(&mut self) -> Vec<Action> {
         crate::menus::finish(crate::menus::wifi::rows(self.scan.get().as_ref()), "wifi")
+    }
+    fn menu_changed(&mut self) -> bool {
+        self.scan.take_changed()
     }
     fn controlled(&mut self) {
         self.scan.kick();
@@ -3419,6 +3433,9 @@ impl Module for Disk {
             crate::disk::terminal_command(&self.terminal, "nirux clean --yes"),
         )
     }
+    fn menu_changed(&mut self) -> bool {
+        self.probes.folders.take_changed() | self.probes.clean.take_changed()
+    }
     fn controlled(&mut self) {
         self.probes.clean.kick();
     }
@@ -4160,13 +4177,18 @@ impl Module for Brightness {
             None
         };
         let builtin = self.percent();
-        brightness::rows(&brightness::Input {
-            screens: screens.as_deref(),
-            builtin: builtin.filter(|_| command_present("niructl")),
-            target: crate::menus::memo(brightness::MEMO, Duration::from_secs(3600)),
-            night_light: command_present("gammastep") && command_present("niructl"),
-            night: brightness::night(),
-        })
+        crate::menus::finish(
+            brightness::rows(&brightness::Input {
+                screens: screens.as_deref(),
+                builtin: builtin.filter(|_| command_present("niructl")),
+                night_light: command_present("gammastep") && command_present("niructl"),
+                night: brightness::night(),
+            }),
+            "displays",
+        )
+    }
+    fn menu_changed(&mut self) -> bool {
+        self.screens.take_changed()
     }
     fn controlled(&mut self) {
         self.screens.kick();
@@ -4185,11 +4207,14 @@ impl Module for Brightness {
                     "laptop keys change the backlight".to_string(),
                     "Super+N toggles night light".to_string(),
                 ],
-                None => vec![
-                    "no backlight device".to_string(),
-                    String::new(),
-                    "desktop monitors may use hardware buttons".to_string(),
-                ],
+                None => {
+                    let screens = if command_present("niructl") {
+                        self.screens.get().unwrap_or_default()
+                    } else {
+                        Vec::new()
+                    };
+                    crate::menus::brightness::status_lines(&screens, command_present("gammastep"))
+                }
             },
         ))
     }

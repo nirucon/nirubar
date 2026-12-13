@@ -112,7 +112,7 @@ Add, remove or reorder modules in `[bar] modules`:
 | `media` | Playing title with a progress hairline; right-click play/pause, scroll previous/next |
 | `volume` | Output level or mute; scroll to change, right-click mute, middle-click microphone mute; the panel mutes, sets 25/50/75/100 %, switches the output and opens a mixer |
 | `microphone` | Input mute and gain; right-click mute, scroll gain, middle-click source selector; the panel mutes, sets 25/50/75/100 %, switches the input and tests the microphone (3 s recorded and played back) |
-| `brightness` | Backlight percentage on the eye's scale (as niructl shows it, including NIRUWM's software dim below the backlight floor); the panel sets 10/25/50/75/100 % on the chosen display (built-in or DDC monitors from `niructl brightness list`), and night light on/off and 4500/3500/2700 K. Without a backlight it shows only when night light is available |
+| `brightness` | Backlight percentage on the eye's scale (as niructl shows it, including NIRUWM's software dim below the backlight floor); the panel has a slider per display (built-in or DDC monitors from `niructl brightness list`), 10/25/50/75/100 % for all displays, and night light on/off and 4500/3500/2700 K. Without a backlight it shows only when night light is available |
 | `display` | This bar's screen position; the panel picks laptop screen only, external only, mirror, extend or a saved profile |
 | `tailscale` | Tailscale peers, only when Tailscale is installed; the panel connects or disconnects, chooses the exit node, copies this machine's IP and lists every peer with when it was last seen |
 | `network` | Wired link (`!` = link up without a default route) |
@@ -121,7 +121,7 @@ Add, remove or reorder modules in `[bar] modules`:
 | `powerprofile` | Active power profile; right-click next profile; the panel sets any profile or Automatic |
 | `battery` | Aggregated battery charge and state, red at 15 % or less while discharging, with one notice at 15 % and at 7 %; the panel adds battery health, charge cycles and a 24 h charge graph |
 | `updates` | Available package upgrades (`apt`, `pacman` or `xbps`); the panel checks now or upgrades in a terminal |
-| `niruxupdate` | A newer NIRUX release, or one that needs a new login; the panel lists what's new and offers Update now, Update tonight and Update and shut down |
+| `niruxupdate` | A newer NIRUX release, or one that needs a new login; the panel lists what's new and offers Update now, Update every night (turns on nightly updates) and Update and shut down |
 | `restart` | Programs still running from an older NIRUX version after an update; hidden when none. Left click runs `nirux stale restart`, right click lists which restart automatically and which to reopen, with Restart them now and What's new |
 | `pulse` | CPU and memory, in the accent from 80 °C and red from 90 °C; click for the CPU temperature, a one-minute graph and a system monitor |
 | `uptime`, `sun`, `weather` | Uptime, sunrise/sunset, cached weather (icon and temperature) with an eight-hour rain timeline; the weather panel switches between `[weather] places` |

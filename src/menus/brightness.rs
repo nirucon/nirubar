@@ -1,10 +1,10 @@
-//! The brightness menu: level presets, the display they act on (when
+//! The brightness menu: level presets (for every display at once when
 //! `niructl brightness list --json` names several: the built-in panel and
 //! DDC monitors, which are opt-in), and night light.
 //!
 //! Without a backlight and without DDC only night light is offered.
 
-use super::{label, level, own, pick, stay, OnDemand};
+use super::{label, level, pick, stay, OnDemand};
 use crate::module::Action;
 use crate::nf;
 use serde::Deserialize;
@@ -73,45 +73,43 @@ pub fn lister() -> OnDemand<Vec<Screen>> {
 
 /// Which display the presets act on: `memo` (a name, or "all"), else the
 /// first in the list.
-pub const MEMO: &str = "brightness-display";
-
 pub struct Input<'a> {
     /// `niructl brightness list --json`, None on an older niructl.
     pub screens: Option<&'a [Screen]>,
     /// The built-in panel's level (the module's own reading).
     pub builtin: Option<u32>,
-    pub target: Option<String>,
     /// Night light can be switched (gammastep is installed).
     pub night_light: bool,
     pub night: Option<u32>,
 }
 
+/// Level presets for every display at once (each display has its own
+/// slider above them), then night light.
 pub fn rows(input: &Input) -> Vec<Action> {
     let mut rows = Vec::new();
     let screens: Vec<&Screen> = input.screens.unwrap_or_default().iter().collect();
     let several = screens.len() > 1;
-    let target = input
-        .target
-        .clone()
-        .filter(|t| t == "all" || screens.iter().any(|s| s.name == *t))
-        .or_else(|| screens.first().map(|s| s.name.clone()));
+    // The current preset: the level every display shares, if they do.
     let percent = if several {
-        target
-            .as_ref()
-            .and_then(|t| screens.iter().find(|s| s.name == *t))
-            .and_then(|s| s.percent)
+        let first = screens[0].percent;
+        screens
+            .iter()
+            .all(|s| s.percent == first)
+            .then_some(first)
+            .flatten()
     } else {
         screens.first().and_then(|s| s.percent).or(input.builtin)
     };
     let has_level = !screens.is_empty() || input.builtin.is_some();
+    let mut presets = Vec::new();
     if has_level {
         for value in [10u32, 25, 50, 75, 100] {
             let n = value.to_string();
             let mut args = vec!["brightness", "set", n.as_str()];
             if several {
-                args.extend(["--display", target.as_deref().unwrap_or("all")]);
+                args.extend(["--display", "all"]);
             }
-            rows.push(stay(
+            presets.push(stay(
                 level(percent == Some(value), &format!("{value}%")),
                 "brightness-set",
                 "niructl",
@@ -119,41 +117,11 @@ pub fn rows(input: &Input) -> Vec<Action> {
             ));
         }
     }
-    let mut targets = Vec::new();
     if several {
-        for s in &screens {
-            let icon = if s.kind == "backlight" {
-                nf::LAPTOP
-            } else {
-                nf::DISPLAY
-            };
-            let text = match s.percent {
-                Some(p) => format!("{}  {p}%", s.title()),
-                None => s.title(),
-            };
-            if let Some(row) = own(
-                pick(icon, target.as_deref() == Some(s.name.as_str()), &text),
-                "brightness-target",
-                &["--menu", "memo", MEMO, &s.name],
-                true,
-            ) {
-                targets.push(row);
-            }
-        }
-        if let Some(row) = own(
-            pick(
-                nf::DISPLAY_EXTEND_RIGHT,
-                target.as_deref() == Some("all"),
-                "All displays",
-            ),
-            "brightness-target",
-            &["--menu", "memo", MEMO, "all"],
-            true,
-        ) {
-            targets.push(row);
-        }
+        super::section(&mut rows, "All displays", presets);
+    } else {
+        rows.extend(presets);
     }
-    super::section(&mut rows, "Display", targets);
     let mut night = Vec::new();
     if input.night_light {
         night.push(stay(
@@ -194,6 +162,26 @@ pub fn rows(input: &Input) -> Vec<Action> {
     rows
 }
 
+/// The panel's status without a backlight: what `brightness list` has
+/// (DDC monitors, each with a slider below), else how to get DDC.
+pub fn status_lines(screens: &[Screen], night_light: bool) -> Vec<String> {
+    let mut lines: Vec<String> = screens
+        .iter()
+        .map(|s| match s.percent {
+            Some(p) => format!("{}: {p}%", s.title()),
+            None => s.title(),
+        })
+        .collect();
+    if lines.is_empty() {
+        lines.push("External monitors: nirux extras install ddc".into());
+    }
+    if night_light {
+        lines.push(String::new());
+        lines.push("Super+N toggles night light".into());
+    }
+    lines
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::testing::{command_of, labels};
@@ -220,7 +208,6 @@ mod tests {
         let rows = rows(&Input {
             screens: None,
             builtin: Some(50),
-            target: None,
             night_light: true,
             night: Some(2700),
         });
@@ -250,29 +237,49 @@ mod tests {
     }
 
     #[test]
-    fn several_displays_choose_the_target() {
-        std::env::set_var("NIRUBAR_SELF", "/usr/bin/nirubar");
+    fn several_displays_share_the_presets() {
         let list = parse_list(LIST).unwrap();
         let rows = rows(&Input {
             screens: Some(&list),
             builtin: Some(50),
-            target: Some("DDC-5".into()),
             night_light: false,
             night: None,
         });
+        assert_eq!(super::super::testing::headers(&rows), ["All displays"]);
+        // 50 % and 80 %: no preset is current.
         let l = labels(&rows);
-        assert_eq!(l[3], "○ 75%");
-        assert_eq!(l[4], "○ 100%");
-        assert!(l.contains(&"● DELL U2720Q  80%".to_string()));
-        assert!(l.contains(&"○ Built-in  50%".to_string()));
-        assert!(l.contains(&"○ All displays".to_string()));
+        assert_eq!(l.len(), 5);
+        assert!(l.iter().all(|r| r.starts_with('○')), "{l:?}");
         assert_eq!(
             command_of(&rows, "25%").unwrap(),
-            "niructl brightness set 25 --display DDC-5"
+            "niructl brightness set 25 --display all"
         );
+        let same = parse_list(
+            r#"[{"name":"eDP-1","kind":"backlight","percent":75},{"name":"DDC-5","kind":"ddc","percent":75}]"#,
+        )
+        .unwrap();
+        let rows = super::rows(&Input {
+            screens: Some(&same),
+            builtin: None,
+            night_light: false,
+            night: None,
+        });
+        assert_eq!(labels(&rows)[3], "● 75%");
+    }
+
+    #[test]
+    fn status_lines_agree_with_the_list() {
+        let list = parse_list(LIST).unwrap();
+        let lines = status_lines(&list, false);
+        assert_eq!(lines, ["Built-in: 50%", "DELL U2720Q: 80%"]);
+        assert!(!lines.iter().any(|l| l.contains("no backlight")));
         assert_eq!(
-            command_of(&rows, "Built-in").unwrap(),
-            "nirubar --menu memo brightness-display eDP-1"
+            status_lines(&[], true),
+            [
+                "External monitors: nirux extras install ddc",
+                "",
+                "Super+N toggles night light"
+            ]
         );
     }
 
@@ -281,7 +288,6 @@ mod tests {
         let rows = rows(&Input {
             screens: Some(&[]),
             builtin: None,
-            target: None,
             night_light: true,
             night: None,
         });
@@ -290,7 +296,6 @@ mod tests {
         let none = super::rows(&Input {
             screens: None,
             builtin: None,
-            target: None,
             night_light: false,
             night: None,
         });

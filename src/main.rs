@@ -3580,6 +3580,30 @@ impl Bar {
         Ok(())
     }
 
+    /// Draw the open panel again when its module's background probe
+    /// brought new rows (the Wi-Fi networks, the biggest folders), so the
+    /// first open is not left without them. Not while a row is being
+    /// chosen with the keyboard or a slider is held.
+    fn menu_refresh(&mut self) -> Result<()> {
+        let Some(p) = &self.popup else {
+            return Ok(());
+        };
+        if p.busy() {
+            return Ok(());
+        }
+        let module = p.module;
+        if !self
+            .modules
+            .get_mut(module)
+            .is_some_and(|m| m.menu_changed())
+        {
+            return Ok(());
+        }
+        self.close_popup()?;
+        self.reopen = Some((module, std::time::Instant::now()));
+        self.reopen_due()
+    }
+
     fn close_popup(&mut self) -> Result<()> {
         if self.meter.as_ref().is_some_and(|(o, _)| *o == self.cur) {
             self.meter = None;
@@ -3747,6 +3771,7 @@ impl Bar {
                         }
                         self.reopen_due()?;
                         self.live_rows()?;
+                        self.menu_refresh()?;
                         reopen |= self.reopen.is_some();
                         popup |= self.popup.is_some();
                         live |= self.popup.as_ref().is_some_and(popup::Popup::live);

@@ -292,7 +292,7 @@ pub fn nirux_update(
     }
     if nightly == Some(false) && nightly_command.is_some() {
         rows.push(row(
-            label(nf::SCHEDULE, "Update tonight (turn on the nightly update)"),
+            label(nf::SCHEDULE, "Update every night (turn on nightly updates)"),
             "nirux-nightly",
             nightly_command,
         ));
@@ -504,7 +504,7 @@ mod tests {
             labels(&all),
             [
                 "Update now",
-                "Update tonight (turn on the nightly update)",
+                "Update every night (turn on nightly updates)",
                 "Update and shut down"
             ]
         );

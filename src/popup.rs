@@ -260,14 +260,13 @@ impl Popup {
     ) -> Result<Self> {
         let line_height = (font_size * 1.5).ceil() as u16;
         let lh = i16::try_from(line_height).unwrap_or(i16::MAX);
-        let width: u16 = 340;
+        // As wide as the widest row needs (measured below, once the font is
+        // loaded), at least MIN_WIDTH, at most the monitor.
+        let max_width = max_panel_width(bar_width);
         let extend = actions.is_empty() && controls;
         let rows = layout(lh, lines.len(), &widgets, actions, extend);
         let height = rows.height;
-        // Root coordinates, clamped inside the bar's physical monitor.
-        let max_x = i32::from(bar_x) + i32::from(bar_width) - i32::from(width);
-        let x = (i32::from(bar_x) + i32::from(origin_x))
-            .clamp(i32::from(bar_x), max_x.max(i32::from(bar_x))) as i16;
+        let x = panel_x(bar_x, bar_width, origin_x, max_width);
         let root_geometry = c.get_geometry(root)?.reply()?;
         let max_y = i32::from(root_geometry.height) - i32::from(height);
         let y = if open_above {
@@ -314,7 +313,7 @@ impl Popup {
             root,
             x,
             y,
-            width,
+            max_width,
             height,
             0,
             WindowClass::INPUT_OUTPUT,
@@ -334,6 +333,16 @@ impl Popup {
         )?;
         crate::set_wm_class(c, win)?;
         c.create_gc(gc, win, &CreateGCAux::new())?;
+        // Measure, then size and place the window before it is mapped.
+        let renderer = Renderer::direct(c, root, win, font_path, font_size, max_width, height)?;
+        let (width, lines, actions) = fit(&renderer, title, lines, actions, max_width);
+        let x = panel_x(bar_x, bar_width, origin_x, width);
+        c.configure_window(
+            win,
+            &ConfigureWindowAux::new()
+                .x(i32::from(x))
+                .width(u32::from(width)),
+        )?;
         // Grab the keyboard so Escape reaches the panel. The grab is released
         // when the window is destroyed.
         // Three layers, because no single one is reliable on every server:
@@ -389,8 +398,8 @@ impl Popup {
             height,
             controls,
             title: title.to_string(),
-            lines: lines.to_vec(),
-            actions: actions.to_vec(),
+            lines,
+            actions,
             widgets: std::cell::RefCell::new(widgets),
             rows,
             line_height: lh,
@@ -411,7 +420,7 @@ impl Popup {
                 accent: Theme::pixel(&theme.focus).unwrap_or(0x88_88_88),
                 alert: crate::alert_pixel(bg),
             },
-            renderer: std::cell::RefCell::new(None),
+            renderer: std::cell::RefCell::new(Some(renderer)),
         };
         popup.paint(c, root)?;
         if crate::trace_hits_on() {
@@ -1235,6 +1244,12 @@ impl Popup {
     }
 
     /// True when a row repaints by itself while the panel is open.
+    /// Someone is using the panel: a row chosen with the keyboard or a
+    /// slider held. It is not drawn again under them.
+    pub fn busy(&self) -> bool {
+        self.focused.get().is_some() || self.dragging.get().is_some()
+    }
+
     pub fn live(&self) -> bool {
         self.widgets.borrow().iter().any(Widget::live)
     }
@@ -1565,6 +1580,104 @@ fn month_name(m: u32) -> &'static str {
     NAMES.get(m as usize - 1).copied().unwrap_or("")
 }
 
+/// The narrowest panel.
+pub const MIN_WIDTH: u16 = 340;
+/// Space kept between a panel and the monitor's edges.
+const EDGE: u16 = 8;
+
+/// The widest a panel may be on a monitor `monitor` pixels wide.
+pub fn max_panel_width(monitor: u16) -> u16 {
+    monitor.saturating_sub(2 * EDGE).max(MIN_WIDTH)
+}
+
+/// The panel's width for rows that need `needed` pixels (margins included).
+pub fn panel_width(needed: i32, max_width: u16) -> u16 {
+    needed.clamp(i32::from(MIN_WIDTH), i32::from(max_width.max(MIN_WIDTH))) as u16
+}
+
+/// The panel's root x: under the module, kept inside the bar's monitor.
+pub fn panel_x(bar_x: i16, bar_width: u16, origin_x: i16, width: u16) -> i16 {
+    let low = i32::from(bar_x);
+    let high = (low + i32::from(bar_width) - i32::from(width)).max(low);
+    (low + i32::from(origin_x)).clamp(low, high) as i16
+}
+
+/// `text` cut with "…" so that `right(text)` stays within `limit`.
+pub fn ellipsize(text: &str, limit: i16, right: impl Fn(&str) -> i16) -> String {
+    if right(text) <= limit {
+        return text.to_string();
+    }
+    let mut chars: Vec<char> = text.chars().collect();
+    while !chars.is_empty() {
+        chars.pop();
+        let cut: String = chars.iter().collect::<String>().trim_end().to_string() + "…";
+        if right(&cut) <= limit {
+            return cut;
+        }
+    }
+    "…".to_string()
+}
+
+/// Where a row drawn by `draw_row` ends.
+fn row_right(renderer: &Renderer, text: &str, advance: i16, column: i16) -> i16 {
+    match split_icon(text) {
+        Some(parts) => {
+            let (_, label_x) = icon_row_x(LEFT, &parts, advance, column);
+            label_x.saturating_add(renderer.width(parts.label))
+        }
+        None => continuation_x(LEFT, text, advance, column).saturating_add(renderer.width(text)),
+    }
+}
+
+/// The panel's width from its widest row, and the lines and rows with
+/// "…" where even the widest panel is not enough.
+fn fit(
+    renderer: &Renderer,
+    title: &str,
+    lines: &[String],
+    actions: &[ActionRow],
+    max_width: u16,
+) -> (u16, Vec<String>, Vec<ActionRow>) {
+    let advance = renderer.width("M").max(1);
+    let icons = |rows: &mut dyn Iterator<Item = &str>| {
+        icon_column(rows, advance, |ch| renderer.icon_advance(ch))
+    };
+    let line_column = icons(&mut lines.iter().map(String::as_str));
+    let action_column = icons(
+        &mut actions
+            .iter()
+            .filter(|a| !a.header)
+            .map(|a| a.label.as_str()),
+    );
+    let widest = lines
+        .iter()
+        .map(|l| row_right(renderer, l, advance, line_column))
+        .chain(
+            actions
+                .iter()
+                .map(|a| row_right(renderer, &a.label, advance, action_column)),
+        )
+        .chain([LEFT.saturating_add(renderer.width(&title.to_uppercase()))])
+        .max()
+        .unwrap_or(0);
+    let width = panel_width(i32::from(widest) + i32::from(LEFT), max_width);
+    let limit = width as i16 - LEFT;
+    let lines = lines
+        .iter()
+        .map(|l| ellipsize(l, limit, |t| row_right(renderer, t, advance, line_column)))
+        .collect();
+    let actions = actions
+        .iter()
+        .map(|a| ActionRow {
+            label: ellipsize(&a.label, limit, |t| {
+                row_right(renderer, t, advance, action_column)
+            }),
+            ..a.clone()
+        })
+        .collect();
+    (width, lines, actions)
+}
+
 /// Draw one panel row at the panel's left margin: a leading icon centred in
 /// the icon column and its label after the column (see [`split_icon`]), an
 /// indented row moved along with the labels, any other row as it is.
@@ -1660,6 +1773,26 @@ pub fn continuation_x(x: i16, text: &str, advance: i16, column: i16) -> i16 {
 mod tests {
     use super::*;
     use chrono::Datelike;
+
+    #[test]
+    fn panel_width_fits_the_widest_row_inside_the_monitor() {
+        // At least the old 340 px, at most the monitor less its margins.
+        assert_eq!(max_panel_width(1280), 1264);
+        assert_eq!(max_panel_width(200), MIN_WIDTH);
+        assert_eq!(panel_width(120, 1264), MIN_WIDTH);
+        assert_eq!(panel_width(512, 1264), 512);
+        assert_eq!(panel_width(5000, 1264), 1264);
+        // Under the module, but never past the monitor's right edge.
+        assert_eq!(panel_x(0, 1280, 100, 512), 100);
+        assert_eq!(panel_x(0, 1280, 1200, 512), 768);
+        assert_eq!(panel_x(1920, 2560, 2400, 600), 1920 + 1960);
+        assert_eq!(panel_x(0, 300, 50, 340), 0);
+        // "…" only when the text does not fit.
+        let right = |t: &str| t.chars().count() as i16 * 10;
+        assert_eq!(ellipsize("short", 100, right), "short");
+        assert_eq!(ellipsize("a long line of text", 100, right), "a long li…");
+        assert_eq!(ellipsize("abc", 5, right), "…");
+    }
 
     #[test]
     fn a_leading_icon_splits_from_its_marker_and_label() {

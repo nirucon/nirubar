@@ -207,9 +207,11 @@ pub(crate) struct OnDemand<T> {
     wait: Duration,
     probe: Arc<dyn Fn() -> Option<T> + Send + Sync>,
     state: Arc<(Mutex<Slot<T>>, Condvar)>,
+    /// A probe brought a different value: an open panel shows it.
+    changed: Arc<std::sync::atomic::AtomicBool>,
 }
 
-impl<T: Clone + Send + 'static> OnDemand<T> {
+impl<T: Clone + PartialEq + Send + 'static> OnDemand<T> {
     pub(crate) fn new(
         fresh: Duration,
         wait: Duration,
@@ -220,7 +222,15 @@ impl<T: Clone + Send + 'static> OnDemand<T> {
             wait,
             probe: Arc::new(probe),
             state: Arc::new((Mutex::new((None, None, false)), Condvar::new())),
+            changed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }
+    }
+
+    /// True once after a background probe changed the value, so the bar
+    /// draws an open panel again (a Wi-Fi scan or `du` finished).
+    pub(crate) fn take_changed(&self) -> bool {
+        self.changed
+            .swap(false, std::sync::atomic::Ordering::Relaxed)
     }
 
     pub(crate) fn get(&self) -> Option<T> {
@@ -231,12 +241,16 @@ impl<T: Clone + Send + 'static> OnDemand<T> {
             st.2 = true;
             let shared = self.state.clone();
             let probe = self.probe.clone();
+            let changed = self.changed.clone();
             let started = std::thread::Builder::new()
                 .name("nirubar-menu".into())
                 .spawn(move || {
                     let value = probe();
                     let (lock, done) = &*shared;
                     let mut st = lock.lock().unwrap_or_else(|e| e.into_inner());
+                    if st.1 != value {
+                        changed.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
                     *st = (Some(Instant::now()), value, false);
                     done.notify_all();
                 });
@@ -250,6 +264,9 @@ impl<T: Clone + Send + 'static> OnDemand<T> {
                 Err(e) => e.into_inner().0,
             };
         }
+        // The caller now has the latest value: nothing new to show.
+        self.changed
+            .store(false, std::sync::atomic::Ordering::Relaxed);
         st.1.clone()
     }
 
@@ -294,6 +311,14 @@ pub(crate) mod testing {
     pub fn labels(rows: &[Action]) -> Vec<String> {
         rows.iter()
             .filter(|r| r.style == crate::popup::RowStyle::Normal)
+            .map(|r| r.label.clone())
+            .collect()
+    }
+
+    /// The section headers, in order.
+    pub fn headers(rows: &[Action]) -> Vec<String> {
+        rows.iter()
+            .filter(|r| r.style == crate::popup::RowStyle::Header)
             .map(|r| r.label.clone())
             .collect()
     }
@@ -347,8 +372,31 @@ mod tests {
             Some(7u32)
         });
         assert_eq!(probe.get(), Some(7));
+        // The first value was waited for: nothing new to show.
+        assert!(!probe.take_changed());
         probe.kick();
         assert_eq!(probe.get(), Some(7));
+    }
+
+    #[test]
+    fn a_slow_probe_marks_its_value_changed_once() {
+        let n = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let seen = n.clone();
+        let probe = OnDemand::new(Duration::from_secs(60), Duration::ZERO, move || {
+            std::thread::sleep(Duration::from_millis(50));
+            Some(seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst))
+        });
+        // No wait: the panel opens without the value ...
+        assert_eq!(probe.get(), None);
+        let until = Instant::now() + Duration::from_secs(5);
+        while !probe.take_changed() {
+            assert!(Instant::now() < until, "the probe never landed");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // ... and is drawn again once, with it.
+        assert!(!probe.take_changed());
+        assert_eq!(probe.get(), Some(0));
+        assert_eq!(n.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
     #[test]

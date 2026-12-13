@@ -284,9 +284,10 @@ fn popup_uses_monitor_coordinates_focus_and_restores_focus() {
         thread::sleep(Duration::from_millis(20));
     }
     let geometry = c.get_geometry(focused).unwrap().reply().unwrap();
-    assert_eq!(geometry.width, 340);
+    // At least 340 px, wider only for a long row, always inside its monitor.
+    assert!(geometry.width >= 340, "{geometry:?}");
     assert!(
-        geometry.x >= 800 && geometry.x + 340 <= 1600,
+        geometry.x >= 800 && i32::from(geometry.x) + i32::from(geometry.width) <= 1600,
         "popup escaped its monitor: {geometry:?}"
     );
     assert!(

@@ -96,7 +96,7 @@ pub fn app(class: &str) -> &str {
 }
 
 /// One panel row: the key (which names the slot), title or application, and
-/// whether it is shown. The panel is 340 px wide, so the row stays one line.
+/// whether it is shown. Panels are at least 340 px wide, so the row stays one line.
 pub fn row(slot: &Slot, title: &str) -> String {
     let state = if slot.window == 0 {
         "start"

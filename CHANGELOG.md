@@ -53,10 +53,12 @@ Earlier releases are described in their release notes and commit messages.
   side) and the saved profiles that fit. Layouts go through `niructl display`
   as a preview, kept with "Keep" in the notification (the laptop screen
   alone is kept at once).
-- Brightness: 10/25/50/75/100 %, the display they act on when `niructl
-  brightness list --json` names several (DDC monitors when set up), night
-  light on or off and 4500/3500/2700 K. On a desktop without a backlight the
-  module shows its icon when night light is available.
+- Brightness: 10/25/50/75/100 % for every display at once ("All displays"
+  when `niructl brightness list --json` names several; each display keeps
+  its own slider), night light on or off and 4500/3500/2700 K, and More….
+  Without a backlight the status lists the DDC monitors, or says
+  "External monitors: nirux extras install ddc"; the module shows its icon
+  there when night light is available.
 - Do Not Disturb: for 30 minutes, 1 hour, until tomorrow morning (07:00),
   until turned off, calls and reminders only, and off (NIRUNOTIFY's timed
   words; an older NIRUNOTIFY keeps on and off). The status line names
@@ -77,8 +79,8 @@ Earlier releases are described in their release notes and commit messages.
 - Weather: choose between places listed as `[weather] places = [{ name,
   latitude, longitude }, ...]` in `~/.config/nirubar/config.toml`.
 - NIRUX update: what's new (the release notes' highlights), Update now (in a
-  terminal), Update tonight (turns on the nightly update when it is off) and
-  Update and shut down. Restart: "Restart them now" and "What's new…".
+  terminal), Update every night (turns on nightly updates, shown while they
+  are off) and Update and shut down. Restart: "Restart them now" and "What's new…".
 - `nirubar --menu memo|copy|copy-dictation|mic-test|display|weather-place`:
   the small jobs these rows start, in a process of their own.
 
@@ -88,6 +90,12 @@ Earlier releases are described in their release notes and commit messages.
   characters.
 - The mode panel's "Back to normal" row is now "Default" (`niructl mode
   default`, or `mode clear` with an older NIRUWM).
+- Panels are as wide as their widest row (at least 340 px, at most the
+  monitor) and stay inside the monitor; text is cut with "…" only when even
+  that is not enough.
+- A panel open while its rows are still being read (Wi-Fi networks, the
+  biggest folders, displays, Tailscale peers) is drawn again when they
+  arrive, unless a row is chosen with the keys or a slider is held.
 - The panels that already had rows (volume, power profile, Bluetooth,
   media, updates, system monitor, notifications, recording, remote) use the
   same pattern and Nirufont icons; what they do is unchanged.
