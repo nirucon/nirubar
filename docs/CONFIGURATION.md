@@ -118,6 +118,10 @@ its own; the privacy dot still shows NIRUCLIP screen recording.
 
 ## Quiet and strict bars
 
+`quiet_hide`, `[bar.contextual]` and `[bar.history]` sit in the shared
+NIRUWM file and need NIRUWM 0.47 or later: an older NIRUWM refuses unknown
+`[bar]` keys and would not start. Without them the defaults below apply.
+
 A NIRUWM desktop mode can ask for a smaller bar with its `bar` field
 (`niructl mode list --json`, NIRUWM 0.47): `full`, `quiet` or `strict`. The
 default mode always gets the full bar.
