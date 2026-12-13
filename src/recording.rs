@@ -322,6 +322,22 @@ pub fn can_recover() -> bool {
     matches!(current().1, View::Recover)
 }
 
+/// What the recording panel can do now: (running, paused, recoverable,
+/// the finished recording's file when it is still there).
+pub fn menu_state() -> (bool, bool, bool, Option<String>) {
+    let (state, view) = current();
+    let last = (state.state == "finished"
+        && !state.output.is_empty()
+        && Path::new(&state.output).is_file())
+    .then(|| state.output.clone());
+    (
+        matches!(view, View::Recording { .. }),
+        matches!(view, View::Paused { .. }),
+        matches!(view, View::Recover),
+        last,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

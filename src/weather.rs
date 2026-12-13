@@ -138,7 +138,24 @@ pub fn settings(legacy_latitude: f64, legacy_longitude: f64) -> Settings {
             settings.refresh = Duration::from_secs((n as u64).min(24 * 60) * 60);
         }
     }
+    // A place chosen in the weather menu, from `[weather] places`.
+    let chosen = std::fs::read_to_string(crate::menus::extra::place_path()).unwrap_or_default();
+    if let Some(place) = crate::menus::extra::parse_places(&text)
+        .into_iter()
+        .find(|p| p.name == chosen.trim())
+    {
+        settings.location = place.name;
+        settings.latitude = place.latitude;
+        settings.longitude = place.longitude;
+    }
     settings
+}
+
+/// The place name shown (for the weather menu).
+impl Weather {
+    pub fn location(&self) -> &str {
+        &self.settings.location
+    }
 }
 
 pub struct Weather {

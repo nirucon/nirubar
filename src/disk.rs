@@ -183,8 +183,8 @@ pub fn detail(usages: &[Usage], warn: u8, can_clean: bool) -> Vec<String> {
     lines
 }
 
-/// The terminal command line that runs `nirux clean` and keeps the window
-/// open until Enter, so the result can be read.
+/// `nirux clean` in a terminal (the tests check the terminal forms with it).
+#[cfg(test)]
 pub fn clean_command(terminal: &[String]) -> Option<(String, Vec<String>)> {
     terminal_command(terminal, "nirux clean")
 }

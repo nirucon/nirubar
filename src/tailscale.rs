@@ -171,19 +171,21 @@ pub fn installed() -> bool {
 }
 
 pub fn snapshot() -> Option<Snapshot> {
+    status_bytes().and_then(|body| parse(&body))
+}
+
+/// The whole status JSON: from the LocalAPI, else `tailscale status --json`.
+pub fn status_bytes() -> Option<Vec<u8>> {
     if let Some(path) = socket() {
         if let Some(body) = local_status(&path) {
-            return parse(&body);
+            return Some(body);
         }
     }
     if !cli_installed() {
         return None;
     }
     let out = crate::probe::run("tailscale", &["status", "--json"], &[], TIMEOUT, 512 * 1024)?;
-    if !out.status.success() {
-        return None;
-    }
-    parse(&out.stdout)
+    out.status.success().then_some(out.stdout)
 }
 
 fn string_field(value: &Value, key: &str) -> Option<String> {

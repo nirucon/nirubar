@@ -326,6 +326,15 @@ pub(crate) fn state_dir(rest: &str) -> std::path::PathBuf {
         .join(rest)
 }
 
+/// `$XDG_CONFIG_HOME` (default `~/.config`).
+pub(crate) fn config_home() -> std::path::PathBuf {
+    std::env::var_os("XDG_CONFIG_HOME")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config")
+        })
+}
+
 /// `$XDG_CACHE_HOME/<rest>` (default `~/.cache/<rest>`).
 pub(crate) fn cache_dir(rest: &str) -> std::path::PathBuf {
     std::env::var_os("XDG_CACHE_HOME")
@@ -573,6 +582,10 @@ impl Module for Clock {
         self.calendar_month = month as u32;
         true
     }
+    fn actions(&mut self) -> Vec<Action> {
+        let state = crate::timer::load(&crate::timer::Settings::load());
+        crate::menus::extra::clock(&state.run, crate::menus::present("nirulauncher"))
+    }
 }
 
 pub struct Battery {
@@ -674,7 +687,7 @@ impl Module for Battery {
             return Vec::new();
         }
         vec![Action::ui(
-            "Power profile…",
+            crate::menus::label(crate::nf::POWER_BALANCED, "Power profile…"),
             "powerprofile-selector",
             "nirulauncher",
             &["--power"],
@@ -1288,6 +1301,8 @@ pub struct Display {
     pub icons: status::Icons,
     checked: Option<std::time::Instant>,
     outputs: Option<Vec<status::DisplayOutput>>,
+    /// `niructl display status --json`, read while the panel is open.
+    layouts: crate::menus::OnDemand<crate::menus::display::State>,
     /// This bar's screen, the one the module should name.
     pub screen: Screen,
 }
@@ -1356,6 +1371,15 @@ impl Module for Display {
             Some(("nirulauncher".into(), vec!["--displays".into()])),
         ))
     }
+    fn actions(&mut self) -> Vec<Action> {
+        if !command_present("niructl") {
+            return Vec::new();
+        }
+        crate::menus::display::rows(self.layouts.get().as_ref())
+    }
+    fn controlled(&mut self) {
+        self.layouts.kick();
+    }
 }
 
 pub struct Network {
@@ -1389,7 +1413,7 @@ impl Module for Network {
     fn actions(&mut self) -> Vec<Action> {
         if status::wifi_present() {
             vec![Action::ui(
-                "Choose a Wi-Fi network…",
+                crate::menus::label(crate::nf::VIEW_WIFI, "Choose a Wi-Fi network…"),
                 "wifi-selector",
                 "nirulauncher",
                 &["--wifi"],
@@ -1420,6 +1444,8 @@ pub struct Tailscale {
     pub icons: status::Icons,
     pub use_icons: bool,
     snapshot: Cached<tailscale::Snapshot>,
+    /// The whole status (offline peers, exit nodes), while the panel is open.
+    menu: crate::menus::OnDemand<crate::menus::tailscale::Status>,
 }
 
 impl Tailscale {
@@ -1443,6 +1469,7 @@ impl Tailscale {
             icons,
             use_icons,
             snapshot,
+            menu: crate::menus::tailscale::reader(),
         }
     }
 }
@@ -1472,12 +1499,28 @@ impl Module for Tailscale {
         self.snapshot.kick();
     }
     fn popup(&mut self) -> Option<(String, Vec<String>)> {
+        if let Some(status) = self.menu.get() {
+            return Some((
+                "Tailscale".into(),
+                crate::menus::tailscale::lines(&status, chrono::Utc::now()),
+            ));
+        }
         let snapshot = self.snapshot.get();
         let lines = match &snapshot {
             Some(snapshot) => tailscale::detail(snapshot),
             None => vec!["tailscale is not running".into()],
         };
         Some(("Tailscale".into(), lines))
+    }
+    fn actions(&mut self) -> Vec<Action> {
+        crate::menus::tailscale::rows(
+            self.menu.get().as_ref(),
+            crate::menus::present("tailscale"),
+        )
+    }
+    fn controlled(&mut self) {
+        self.menu.kick();
+        self.snapshot.kick();
     }
     fn controls(&self) -> Option<Control> {
         Some(Control::ui(
@@ -1733,6 +1776,8 @@ pub struct Wifi {
     pub icons: status::Icons,
     pub use_icons: bool,
     sample: Cached<status::WifiState>,
+    /// Networks nearby, read only while the panel is open.
+    scan: crate::menus::OnDemand<crate::menus::wifi::Scan>,
 }
 
 impl Wifi {
@@ -1744,6 +1789,7 @@ impl Wifi {
             // switches wake the bar and kick this sampler. The signal for
             // the panel is read again when the panel opens.
             sample: Cached::new(Duration::from_secs(30), || Some(status::wifi_state())),
+            scan: crate::menus::wifi::scanner(),
         }
     }
 }
@@ -1784,6 +1830,13 @@ impl Module for Wifi {
         ]
     }
     fn woken(&mut self) {
+        self.sample.kick();
+    }
+    fn actions(&mut self) -> Vec<Action> {
+        crate::menus::wifi::rows(self.scan.get().as_ref())
+    }
+    fn controlled(&mut self) {
+        self.scan.kick();
         self.sample.kick();
     }
     fn controls(&self) -> Option<Control> {
@@ -1980,8 +2033,13 @@ impl Module for PowerProfile {
             .profiles
             .iter()
             .map(|p| {
+                let icon = match p.as_str() {
+                    "power-saver" => crate::nf::POWER_SAVER,
+                    "performance" => crate::nf::POWER_PERFORMANCE,
+                    _ => crate::nf::POWER_BALANCED,
+                };
                 Action::toggle(
-                    chosen(snap.active.as_deref() == Some(p.as_str()), p),
+                    crate::menus::pick(icon, snap.active.as_deref() == Some(p.as_str()), p),
                     "powerprofile-set",
                     "niructl",
                     &["powerprofile", "set", p],
@@ -1989,7 +2047,7 @@ impl Module for PowerProfile {
             })
             .collect();
         rows.push(Action::toggle(
-            "Automatic (follow the charger)",
+            crate::menus::label(crate::nf::POWER_AUTO, "Automatic (follow the charger)"),
             "powerprofile-auto",
             "niructl",
             &["powerprofile", "auto"],
@@ -2065,9 +2123,9 @@ impl Module for Bluetooth {
         }
         let mut rows = vec![Action::toggle(
             if snap.powered {
-                "Turn Bluetooth off"
+                crate::menus::label(crate::nf::BLUETOOTH_OFF, "Turn Bluetooth off")
             } else {
-                "Turn Bluetooth on"
+                crate::menus::label(crate::nf::BLUETOOTH, "Turn Bluetooth on")
             },
             "bluetooth-power",
             "niructl",
@@ -2085,14 +2143,18 @@ impl Module for Bluetooth {
                     ("Connect", "connect")
                 };
                 rows.push(Action::toggle(
-                    format!("{verb} {}", d.name),
+                    crate::menus::pick(
+                        crate::nf::BLUETOOTH_CONNECTED,
+                        d.connected,
+                        &format!("{verb} {}", d.name),
+                    ),
                     "bluetooth-device",
                     "niructl",
                     &["bluetooth", cmd, &d.mac],
                 ));
             }
             rows.push(Action::ui(
-                "Pair a new device…",
+                crate::menus::label(crate::nf::BLUETOOTH_SEARCHING, "Pair a new device…"),
                 "bluetooth-pair",
                 "nirulauncher",
                 &["--bluetooth-pair"],
@@ -2173,6 +2235,13 @@ impl Module for Dictation {
             "dictation-settings",
             Some(("nirudictate".into(), vec!["settings".into()])),
         ))
+    }
+    fn actions(&mut self) -> Vec<Action> {
+        crate::menus::extra::dictation(
+            self.reader.view(),
+            crate::menus::extra::dictation_history().is_file(),
+            command_present("nirudictate"),
+        )
     }
 }
 
@@ -2552,6 +2621,14 @@ impl Module for Recording {
             Some(("nirulauncher".into(), vec!["--clip".into()])),
         ))
     }
+    fn actions(&mut self) -> Vec<Action> {
+        if !command_present("niruclip") {
+            return Vec::new();
+        }
+        let (running, paused, recover, last) = crate::recording::menu_state();
+        let fm = command_present("nirufm").then_some("nirufm");
+        crate::menus::extra::recording(running, paused, recover, last.as_deref(), fm)
+    }
 }
 
 pub struct Microphone {
@@ -2610,21 +2687,25 @@ impl Module for Microphone {
         ))
     }
     fn actions(&mut self) -> Vec<Action> {
-        let muted = match self.monitor.snapshot() {
-            crate::microphone::Snapshot::Ready { muted, .. } => muted,
+        let (percent, muted) = match self.monitor.snapshot() {
+            crate::microphone::Snapshot::Ready { percent, muted, .. } => (percent, muted),
             _ => return Vec::new(),
         };
         let mut rows = vec![Action::toggle(
             if muted {
-                "Unmute the microphone"
+                crate::menus::label(crate::nf::MIC, "Unmute the microphone")
             } else {
-                "Mute the microphone"
+                crate::menus::label(crate::nf::MIC_MUTE, "Mute the microphone")
             },
             "mic-mute",
             "niructl",
             &["audio", "mic-mute", if muted { "off" } else { "on" }],
         )];
+        rows.extend(crate::menus::extra::mic_levels(percent, muted));
         rows.extend(device_rows(&self.sources.get(), "source"));
+        if command_present("niructl") {
+            rows.extend(crate::menus::extra::mic_test());
+        }
         rows
     }
     fn controlled(&mut self) {
@@ -2729,6 +2810,21 @@ impl DeviceList {
     }
 }
 
+/// The output icon for a device name: headphones, HDMI, Bluetooth or the
+/// speaker.
+fn device_icon(name: &str) -> char {
+    let n = name.to_lowercase();
+    if n.contains("headset") || n.contains("headphone") || n.contains("airpods") {
+        crate::nf::OUTPUT_HEADPHONES
+    } else if n.contains("hdmi") || n.contains("displayport") {
+        crate::nf::OUTPUT_HDMI
+    } else if n.contains("bluez") || n.contains("bluetooth") {
+        crate::nf::OUTPUT_BLUETOOTH
+    } else {
+        crate::nf::OUTPUT_SPEAKER
+    }
+}
+
 /// A row per device to switch to, when there is more than one.
 fn device_rows(devices: &[Device], verb: &str) -> Vec<Action> {
     if devices.len() < 2 {
@@ -2739,8 +2835,13 @@ fn device_rows(devices: &[Device], verb: &str) -> Vec<Action> {
         .take(8)
         .map(|d| {
             let label: String = d.name.chars().take(34).collect();
+            let icon = if verb == "source" {
+                crate::nf::MIC_DEVICE
+            } else {
+                device_icon(&d.name)
+            };
             Action::toggle(
-                chosen(d.default, &label),
+                crate::menus::pick(icon, d.default, &label),
                 "audio-device",
                 "niructl",
                 &["audio", verb, &d.id],
@@ -2814,7 +2915,11 @@ impl Module for Volume {
             return Vec::new();
         };
         let mut mute = Action::from_control(
-            if v.muted { "Unmute" } else { "Mute" },
+            if v.muted {
+                crate::menus::label(crate::nf::VOLUME_HIGH, "Unmute")
+            } else {
+                crate::menus::label(crate::nf::VOLUME_MUTE, "Mute")
+            },
             Some(Control::run("volume-mute", av::Volume::mute_command())),
         );
         mute.stay = true;
@@ -2822,7 +2927,7 @@ impl Module for Volume {
         for level in [25u32, 50, 75, 100] {
             if let Some(cmd) = av::Volume::set_command(level) {
                 let mut a = Action::from_control(
-                    chosen(!v.muted && v.percent == level, &format!("{level}%")),
+                    crate::menus::level(!v.muted && v.percent == level, &format!("{level}%")),
                     Some(Control::run("volume-set", Some(cmd))),
                 );
                 a.stay = true;
@@ -2831,7 +2936,12 @@ impl Module for Volume {
         }
         rows.extend(device_rows(&self.outputs.get(), "output"));
         if command_present("pavucontrol") {
-            rows.push(Action::ui("Mixer…", "mixer", "pavucontrol", &[]));
+            rows.push(Action::ui(
+                crate::menus::label(crate::nf::MIXER, "Mixer…"),
+                "mixer",
+                "pavucontrol",
+                &[],
+            ));
         }
         rows
     }
@@ -3020,9 +3130,12 @@ impl Module for Media {
             a
         };
         vec![
-            row("Play or pause", "play-pause"),
-            row("Next", "next"),
-            row("Previous", "previous"),
+            row(
+                &crate::menus::label(crate::nf::PLAY_PAUSE, "Play or pause"),
+                "play-pause",
+            ),
+            row(&crate::menus::label(crate::nf::NEXT, "Next"), "next"),
+            row(&crate::menus::label(crate::nf::PREV, "Previous"), "previous"),
         ]
     }
 }
@@ -3119,8 +3232,10 @@ impl Module for Updates {
     fn actions(&mut self) -> Vec<Action> {
         let mut rows = Vec::new();
         if let Some(cmd) = self_command(&["--check-updates"]) {
-            let mut a =
-                Action::from_control("Check now", Some(Control::run("updates-check", Some(cmd))));
+            let mut a = Action::from_control(
+                crate::menus::label(crate::nf::REFRESH, "Check now"),
+                Some(Control::run("updates-check", Some(cmd))),
+            );
             a.stay = true;
             rows.push(a);
         }
@@ -3132,7 +3247,7 @@ impl Module for Updates {
         };
         if let Some(how) = upgrade {
             rows.push(Action::from_control(
-                "Upgrade the system in a terminal…",
+                crate::menus::label(crate::nf::PACKAGE, "Upgrade the system in a terminal…"),
                 Some(Control::ui(
                     "updates-upgrade",
                     crate::disk::terminal_command(
@@ -3144,7 +3259,7 @@ impl Module for Updates {
         }
         if self.nirux && crate::nirux_update::available().is_some() && command_present("nirux") {
             rows.push(Action::from_control(
-                "Update NIRUX in a terminal…",
+                crate::menus::label(crate::nf::NIRUX_UPDATE, "Update NIRUX in a terminal…"),
                 Some(Control::ui(
                     "nirux-update",
                     crate::disk::terminal_command(&self.terminal, "nirux update"),
@@ -3157,11 +3272,14 @@ impl Module for Updates {
 
 /// Disk space warning. Hidden until `/` or `$HOME` is at least `warn`
 /// percent full, then a red disk mark with the percentage. The panel lists
-/// both filesystems; its click opens a terminal with `nirux clean`.
+/// both filesystems; it lists the biggest folders and offers `nirux clean` (after a Confirm).
 pub struct Disk {
     pub icons: status::Icons,
     pub warn: u8,
     pub terminal: Vec<String>,
+    /// The biggest folders and what `nirux clean` can free, measured only
+    /// while the panel is open.
+    probes: crate::menus::disk::Probes,
 }
 
 impl Module for Disk {
@@ -3199,14 +3317,25 @@ impl Module for Disk {
             ),
         ))
     }
-    fn controls(&self) -> Option<Control> {
-        if !command_present("nirux") {
-            return None;
+    fn actions(&mut self) -> Vec<Action> {
+        use crate::menus::disk;
+        let can_clean = command_present("nirux");
+        // "Clean up…" was chosen: this opening shows Confirm and Cancel once.
+        let confirming = crate::menus::memo(disk::MEMO, Duration::from_secs(120)).is_some();
+        if confirming {
+            let _ = crate::menus::set_memo(disk::MEMO, "");
         }
-        Some(Control::ui(
-            "disk-clean",
-            crate::disk::clean_command(&self.terminal),
-        ))
+        let clean = if can_clean { self.probes.clean.get() } else { None };
+        disk::rows(
+            self.probes.folders.get().as_deref(),
+            clean.as_deref(),
+            can_clean,
+            confirming,
+            crate::disk::terminal_command(&self.terminal, "nirux clean --yes"),
+        )
+    }
+    fn controlled(&mut self) {
+        self.probes.clean.kick();
     }
 }
 
@@ -3277,6 +3406,9 @@ impl Module for Drives {
             "drives-open",
             self_command(&["--drives", "open"]),
         ))
+    }
+    fn actions(&mut self) -> Vec<Action> {
+        crate::menus::extra::drives(&self.monitor.volumes())
     }
 }
 
@@ -3444,6 +3576,8 @@ impl Module for TimerModule {
 pub struct Headset {
     pub icons: status::Icons,
     monitor: crate::headset::Monitor,
+    /// The audio outputs (headset or speakers), read while the panel is open.
+    outputs: DeviceList,
 }
 
 impl Module for Headset {
@@ -3483,6 +3617,16 @@ impl Module for Headset {
             crate::headset::detail(&self.monitor.devices()),
         ))
     }
+    fn actions(&mut self) -> Vec<Action> {
+        // Sound to the headset or the speakers.
+        if !command_present("niructl") {
+            return Vec::new();
+        }
+        device_rows(&self.outputs.get(), "output")
+    }
+    fn controlled(&mut self) {
+        self.outputs.kick();
+    }
     fn control(&mut self, input: Input) -> Option<Control> {
         match input {
             Input::Middle => Some(Control::ui(
@@ -3507,6 +3651,7 @@ impl Module for Headset {
 pub struct Restart {
     pub icons: status::Icons,
     monitor: crate::restart::Monitor,
+    pub terminal: Vec<String>,
 }
 
 impl Module for Restart {
@@ -3550,6 +3695,17 @@ impl Module for Restart {
     fn panel_on_right(&self) -> bool {
         true
     }
+    fn actions(&mut self) -> Vec<Action> {
+        if self.monitor.entries().is_empty() || !command_present("nirux") {
+            return Vec::new();
+        }
+        let mut rows = vec![Action::from_control(
+            crate::menus::label(crate::nf::RESTART_NEEDED, "Restart them now"),
+            self.controls(),
+        )];
+        rows.extend(crate::menus::extra::whats_new_row(&self.terminal));
+        rows
+    }
 }
 
 /// A newer NIRUX release than the one installed.
@@ -3558,6 +3714,7 @@ impl Module for Restart {
 /// that is up to date and on one that has no suite installed.
 pub struct NiruxUpdate {
     pub icons: status::Icons,
+    pub terminal: Vec<String>,
 }
 
 impl Module for NiruxUpdate {
@@ -3597,17 +3754,40 @@ impl Module for NiruxUpdate {
             ));
         }
         let latest = crate::nirux_update::available()?;
-        Some((
-            "NIRUX update".into(),
-            vec![
-                format!("version {latest} is available"),
-                String::new(),
-                "update when you can log out afterwards".into(),
-                String::new(),
-                "nirux update".into(),
-                "then log out and back in".into(),
-            ],
-        ))
+        let mut lines = vec![format!("version {latest} is available")];
+        let notes = crate::nirux_update::notes(&latest);
+        if !notes.is_empty() {
+            lines.push(String::new());
+            lines.push("what's new:".into());
+            lines.extend(notes.into_iter().map(|n| format!("· {n}")));
+        }
+        lines.extend([
+            String::new(),
+            "update when you can log out afterwards".into(),
+        ]);
+        if let Some(on) = crate::nirux_update::nightly() {
+            lines.push(if on {
+                "or leave it to tonight's nightly update (03:00, locked)".into()
+            } else {
+                "the nightly update is off".into()
+            });
+        }
+        Some(("NIRUX update".into(), lines))
+    }
+    fn actions(&mut self) -> Vec<Action> {
+        if crate::nirux_update::activation_pending().is_some() {
+            return Vec::new();
+        }
+        if crate::nirux_update::available().is_none() || !command_present("nirux") {
+            return Vec::new();
+        }
+        let nightly = crate::nirux_update::nightly();
+        crate::menus::extra::nirux_update(
+            crate::disk::terminal_command(&self.terminal, "nirux update"),
+            command_present("niructl"),
+            nightly,
+            crate::disk::terminal_command(&self.terminal, "nirux autoupdate enable"),
+        )
     }
 }
 
@@ -3789,7 +3969,7 @@ impl Module for Pulse {
         // NIRUSYS (the NIRUX system monitor extra) is a window of its own.
         if command_present("nirusys") {
             return vec![Action::ui(
-                "System monitor…",
+                crate::menus::label(crate::nf::ACTIVITY, "System monitor…"),
                 "system-monitor",
                 "nirusys",
                 &[],
@@ -3802,7 +3982,7 @@ impl Module for Pulse {
             return Vec::new();
         };
         vec![Action::from_control(
-            "System monitor…",
+            crate::menus::label(crate::nf::ACTIVITY, "System monitor…"),
             Some(Control::ui(
                 "system-monitor",
                 crate::disk::terminal_command(&self.terminal, tool),
@@ -3817,6 +3997,8 @@ pub struct Brightness {
     /// `[brightness] device` and `dim_below_floor` from the shared config.
     pub device: String,
     pub dim_below_floor: bool,
+    /// `niructl brightness list --json`, read while the panel is open.
+    screens: crate::menus::OnDemand<Vec<crate::menus::brightness::Screen>>,
 }
 
 impl Brightness {
@@ -3833,6 +4015,7 @@ impl Brightness {
                 .get("dim_below_floor")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(true),
+            screens: crate::menus::brightness::lister(),
         }
     }
 
@@ -3871,8 +4054,30 @@ impl Module for Brightness {
                 };
                 format!("{icon} {percent}%")
             }
+            // A desktop without a backlight still has night light (and
+            // DDC monitors when they are set up): the icon alone opens it.
+            None if command_present("gammastep") => self.icons.brightness_levels[2].to_string(),
             None => String::new(),
         }
+    }
+    fn actions(&mut self) -> Vec<Action> {
+        use crate::menus::brightness;
+        let screens = if command_present("niructl") {
+            self.screens.get()
+        } else {
+            None
+        };
+        let builtin = self.percent();
+        brightness::rows(&brightness::Input {
+            screens: screens.as_deref(),
+            builtin: builtin.filter(|_| command_present("niructl")),
+            target: crate::menus::memo(brightness::MEMO, Duration::from_secs(3600)),
+            night_light: command_present("gammastep") && command_present("niructl"),
+            night: brightness::night(),
+        })
+    }
+    fn controlled(&mut self) {
+        self.screens.kick();
     }
     fn popup(&mut self) -> Option<(String, Vec<String>)> {
         Some((
@@ -4051,17 +4256,22 @@ impl Module for Notifications {
         let dnd = notification_dnd();
         vec![
             Action::ui(
-                "Notification centre…",
+                crate::menus::label(crate::nf::NOTIFICATION_CENTRE, "Notification centre…"),
                 "notify-center",
                 "nirunotify",
                 &["--center"],
             ),
-            Action::toggle("Clear all", "notify-clear", "nirunotify", &["--clear"]),
+            Action::toggle(
+                crate::menus::label(crate::nf::CLEAR_ALL, "Clear all"),
+                "notify-clear",
+                "nirunotify",
+                &["--clear"],
+            ),
             Action::toggle(
                 if dnd == Some(true) {
-                    "Turn Do Not Disturb off"
+                    crate::menus::label(crate::nf::BELL, "Turn Do Not Disturb off")
                 } else {
-                    "Turn Do Not Disturb on"
+                    crate::menus::label(crate::nf::DND, "Turn Do Not Disturb on")
                 },
                 "dnd-toggle",
                 "niructl",
@@ -4096,6 +4306,30 @@ pub struct Dnd {
     sample: Cached<bool>,
 }
 
+/// The whole Do Not Disturb state (meeting, hold, until when), for the
+/// panel: the socket first, then `niructl dnd status`.
+fn dnd_words() -> Option<crate::menus::dnd::Dnd> {
+    let words = read_dnd_reply(&nirunotify_socket()).or_else(|| {
+        crate::menus::output("niructl", &["dnd", "status"], 1, 64)
+    })?;
+    crate::menus::dnd::parse(&words)
+}
+
+fn read_dnd_reply(path: &std::path::Path) -> Option<String> {
+    use std::io::{Read, Write};
+    let mut stream = std::os::unix::net::UnixStream::connect(path).ok()?;
+    stream
+        .set_read_timeout(Some(Duration::from_millis(200)))
+        .ok()?;
+    stream
+        .set_write_timeout(Some(Duration::from_millis(200)))
+        .ok()?;
+    stream.write_all(b"dnd status\n").ok()?;
+    let mut reply = String::new();
+    stream.take(64).read_to_string(&mut reply).ok()?;
+    Some(reply)
+}
+
 fn read_dnd_socket(path: &std::path::Path) -> Option<bool> {
     use std::io::{Read, Write};
     let mut stream = std::os::unix::net::UnixStream::connect(path).ok()?;
@@ -4112,11 +4346,9 @@ fn read_dnd_socket(path: &std::path::Path) -> Option<bool> {
 }
 
 fn parse_dnd_status(text: &str) -> Option<bool> {
-    match text.trim() {
-        "dnd on" => Some(true),
-        "dnd off" => Some(false),
-        _ => None,
-    }
+    // `dnd meeting`, `dnd hold` and ` until HH:MM` (NIRUNOTIFY 0.15.24) are
+    // on as well.
+    crate::menus::dnd::parse(text).map(|d| d.on())
 }
 
 pub(crate) fn notification_dnd() -> Option<bool> {
@@ -4168,21 +4400,30 @@ impl Module for Dnd {
         }
     }
     fn popup(&mut self) -> Option<(String, Vec<String>)> {
-        let state = match self.sample.get() {
-            Some(true) => "on",
-            Some(false) => "off",
-            None => "unavailable",
+        let line = match self.sample.get() {
+            Some(_) => crate::menus::dnd::line(dnd_words().as_ref()),
+            None => crate::menus::dnd::line(None),
         };
         Some((
             "Do Not Disturb".into(),
             vec![
-                format!("DND is {state}"),
+                line,
                 String::new(),
                 "left click: toggle".into(),
                 "middle click: the notification centre".into(),
                 "right click: open Quick Settings".into(),
             ],
         ))
+    }
+    fn actions(&mut self) -> Vec<Action> {
+        if self.sample.get().is_none() {
+            return Vec::new();
+        }
+        let (timed, program, lead) = crate::menus::dnd::backend();
+        crate::menus::dnd::rows(dnd_words().as_ref(), timed, program, lead)
+    }
+    fn controlled(&mut self) {
+        self.sample.kick();
     }
     fn controls(&self) -> Option<Control> {
         Some(Control::run(
@@ -4205,6 +4446,11 @@ impl Module for Dnd {
 pub struct WeatherModule {
     weather: weather::Weather,
     icons: status::Icons,
+    /// The legacy coordinates, to build the settings again after a place
+    /// was chosen in the menu.
+    legacy: (f64, f64),
+    /// When the chosen place's file last changed.
+    place: Option<std::time::SystemTime>,
 }
 
 impl WeatherModule {
@@ -4215,8 +4461,25 @@ impl WeatherModule {
                 full.weather_longitude,
             )),
             icons,
+            legacy: (full.weather_latitude, full.weather_longitude),
+            place: place_stamp(),
         }
     }
+
+    /// A place chosen in the menu (any bar's): read the settings again.
+    fn follow_place(&mut self) {
+        let stamp = place_stamp();
+        if stamp != self.place {
+            self.place = stamp;
+            self.weather = weather::Weather::new(weather::settings(self.legacy.0, self.legacy.1));
+        }
+    }
+}
+
+fn place_stamp() -> Option<std::time::SystemTime> {
+    std::fs::metadata(crate::menus::extra::place_path())
+        .and_then(|m| m.modified())
+        .ok()
 }
 
 impl Module for WeatherModule {
@@ -4231,10 +4494,18 @@ impl Module for WeatherModule {
         Refresh::Minute
     }
     fn render(&mut self) -> String {
+        self.follow_place();
         self.weather.summary(&self.icons)
     }
     fn popup(&mut self) -> Option<(String, Vec<String>)> {
+        self.follow_place();
         Some(self.weather.panel())
+    }
+    fn actions(&mut self) -> Vec<Action> {
+        let config = crate::module::config_home().join("nirubar/config.toml");
+        let places =
+            crate::menus::extra::parse_places(&std::fs::read_to_string(config).unwrap_or_default());
+        crate::menus::extra::weather(&places, self.weather.location())
     }
 }
 
@@ -4443,6 +4714,7 @@ pub fn screen_module(
             icons,
             checked: None,
             outputs: None,
+            layouts: crate::menus::display::reader(),
             screen,
         })),
         "layout" => Some(Box::new(LayoutMode {
@@ -4521,11 +4793,15 @@ pub fn build(
                 every: std::time::Duration::from_secs(u64::from(cfg.update_check_minutes) * 60),
                 nirux: !cfg.modules.iter().any(|m| m == "niruxupdate"),
             })),
-            "niruxupdate" => out.push(Box::new(NiruxUpdate { icons })),
+            "niruxupdate" => out.push(Box::new(NiruxUpdate {
+                icons,
+                terminal: full.terminal.clone(),
+            })),
             "disk" => out.push(Box::new(Disk {
                 icons,
                 warn: cfg.disk_warn,
                 terminal: full.terminal.clone(),
+                probes: crate::menus::disk::probes(),
             })),
             "drives" => out.push(Box::new(Drives::new(icons))),
             "timer" => out.push(Box::new(TimerModule {
@@ -4537,10 +4813,12 @@ pub fn build(
             "restart" => out.push(Box::new(Restart {
                 icons,
                 monitor: crate::restart::Monitor::new(),
+                terminal: full.terminal.clone(),
             })),
             "headset" => out.push(Box::new(Headset {
                 icons,
                 monitor: crate::headset::Monitor::new(),
+                outputs: device_list("outputs"),
             })),
             "volume" => out.push(Box::new(Volume::new(cfg.volume_icons()))),
             "powerprofile" => out.push(Box::new(PowerProfile {

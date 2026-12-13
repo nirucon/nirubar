@@ -27,6 +27,7 @@ mod helpers;
 mod ics;
 mod layout;
 mod media_monitor;
+mod menus;
 mod microphone;
 mod module;
 mod nf;
@@ -4618,6 +4619,9 @@ fn main() {
                 std::process::exit(1)
             }
         }
+    }
+    if arg == "--menu" {
+        std::process::exit(menus::cli::main(&args[1..]));
     }
     if arg == "--drives" {
         std::process::exit(drives::cli(&args[1..]));

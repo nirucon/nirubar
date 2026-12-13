@@ -354,9 +354,18 @@ fn mount(bus: &Bus, v: &Volume) -> Result<String, String> {
     bus.call::<String>(&v.block, FILESYSTEM, "Mount", &(Options::new(),), 120)
 }
 
-fn open() -> i32 {
+/// The volumes an action is for: all of them, or the one named (its
+/// device, `/dev/sdb1`).
+fn chosen(volumes: Vec<Volume>, device: Option<&str>) -> Vec<Volume> {
+    match device {
+        Some(device) => volumes.into_iter().filter(|v| v.device == device).collect(),
+        None => volumes,
+    }
+}
+
+fn open(device: Option<&str>) -> i32 {
     let volumes = match current() {
-        Ok(v) => v,
+        Ok(v) => chosen(v, device),
         Err(e) => {
             eprintln!("nirubar: {e}");
             return 1;
@@ -372,7 +381,13 @@ fn open() -> i32 {
     let result = Bus::connect().and_then(|bus| mount(&bus, first));
     match result {
         Ok(path) => {
-            let _ = std::process::Command::new("xdg-open")
+            // NIRUFM when it is installed, else the desktop's choice.
+            let opener = if crate::menus::present("nirufm") {
+                "nirufm"
+            } else {
+                "xdg-open"
+            };
+            let _ = std::process::Command::new(opener)
                 .arg(&path)
                 .stdin(std::process::Stdio::null())
                 .spawn();
@@ -387,9 +402,16 @@ fn open() -> i32 {
     }
 }
 
-fn eject() -> i32 {
+fn eject(device: Option<&str>) -> i32 {
     let volumes = match current() {
-        Ok(v) => v,
+        Ok(v) => match device {
+            // The whole drive the named filesystem is on.
+            Some(_) => {
+                let drive = chosen(v.clone(), device).first().map(|x| x.drive.clone());
+                v.into_iter().filter(|x| Some(&x.drive) == drive.as_ref()).collect()
+            }
+            None => v,
+        },
         Err(e) => {
             eprintln!("nirubar: {e}");
             return 1;
@@ -445,7 +467,7 @@ fn eject() -> i32 {
     status
 }
 
-/// `nirubar --drives [list|open|eject]`.
+/// `nirubar --drives [list|open [DEVICE]|eject [DEVICE]]`.
 pub fn cli(args: &[String]) -> i32 {
     match args.first().map(String::as_str).unwrap_or("list") {
         "list" => match current() {
@@ -466,10 +488,10 @@ pub fn cli(args: &[String]) -> i32 {
                 1
             }
         },
-        "open" => open(),
-        "eject" => eject(),
+        "open" => open(args.get(1).map(String::as_str)),
+        "eject" => eject(args.get(1).map(String::as_str)),
         _ => {
-            eprintln!("Usage: nirubar --drives [list|open|eject]");
+            eprintln!("Usage: nirubar --drives [list|open [DEVICE]|eject [DEVICE]]");
             2
         }
     }

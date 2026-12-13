@@ -239,7 +239,65 @@ fn fetch_latest() -> Option<String> {
     if !out.status.success() {
         return None;
     }
-    parse_tag(&String::from_utf8_lossy(&out.stdout))
+    let body = String::from_utf8_lossy(&out.stdout);
+    let tag = parse_tag(&body)?;
+    // The release notes' highlights, for the panel's "what's new".
+    let notes = serde_json::from_str::<serde_json::Value>(&body)
+        .ok()
+        .and_then(|v| v.get("body").and_then(|b| b.as_str()).map(highlights))
+        .unwrap_or_default();
+    let _ = std::fs::create_dir_all(cache_dir());
+    let _ = std::fs::write(notes_path(), format!("{tag}\n{}", notes.join("\n")));
+    Some(tag)
+}
+
+fn notes_path() -> PathBuf {
+    cache_dir().join("nirux-update-notes")
+}
+
+/// The lead of each bullet in release notes (its bold phrase, or else its
+/// first sentence), at most five, as `nirux whats-new` shows them.
+pub fn highlights(body: &str) -> Vec<String> {
+    body.lines()
+        .filter_map(|line| line.trim_start().strip_prefix("- "))
+        .filter_map(|bullet| {
+            let lead = match bullet.strip_prefix("**") {
+                Some(rest) => rest.split("**").next().unwrap_or(rest),
+                None => bullet.split(". ").next().unwrap_or(bullet),
+            };
+            let lead = lead.replace('`', "");
+            let lead = lead.trim().trim_end_matches(['.', ':']).trim();
+            if lead.is_empty() {
+                return None;
+            }
+            Some(if lead.chars().count() > 64 {
+                format!("{}...", lead.chars().take(61).collect::<String>())
+            } else {
+                lead.to_string()
+            })
+        })
+        .take(5)
+        .collect()
+}
+
+/// The cached highlights of release `version` (empty when not known).
+pub fn notes(version: &str) -> Vec<String> {
+    let text = std::fs::read_to_string(notes_path()).unwrap_or_default();
+    let mut lines = text.lines();
+    if lines.next() != Some(version) {
+        return Vec::new();
+    }
+    lines.map(str::to_string).filter(|l| !l.is_empty()).collect()
+}
+
+/// The nightly update (`/etc/nirux/autoupdate.conf`): None when it is not
+/// installed here, else whether it is on.
+pub fn nightly() -> Option<bool> {
+    if !Path::new("/usr/libexec/nirux-autoupdate").exists() {
+        return None;
+    }
+    let text = std::fs::read_to_string("/etc/nirux/autoupdate.conf").unwrap_or_default();
+    Some(crate::menus::extra::parse_nightly(&text))
 }
 
 fn fresh(path: &std::path::Path, max_age: Duration) -> bool {
@@ -521,5 +579,14 @@ mod live_tests {
         assert_eq!(got.as_deref(), Some("0.13.0"));
         assert_eq!(shown, "N NIRUX 0.13.0");
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn release_notes_give_short_highlights() {
+        let body = "## 0.15.24\n\n- **Bar menus** for every module. More text.\n- Wi-Fi networks in the bar. And more.\n- `nirux clean`: asks first\n-\nplain line\n";
+        assert_eq!(
+            highlights(body),
+            ["Bar menus", "Wi-Fi networks in the bar", "nirux clean"]
+        );
     }
 }
