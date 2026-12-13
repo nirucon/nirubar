@@ -105,37 +105,37 @@ Add, remove or reorder modules in `[bar] modules`:
 | `workspaces` | Ten workspace cells with active/occupied/urgent state; click to switch |
 | `media` | Playing title with a progress hairline; right-click play/pause, scroll previous/next |
 | `volume` | Output level or mute; scroll to change, right-click mute, middle-click microphone mute; the panel mutes, sets 25/50/75/100 %, switches the output and opens a mixer |
-| `microphone` | Input mute and gain; right-click mute, scroll gain, middle-click source selector; the panel mutes and switches the input |
-| `brightness` | Backlight percentage on the eye's scale (as niructl shows it, including NIRUWM's software dim below the backlight floor); hidden without a readable backlight |
-| `display` | This bar's screen position; Open controls for display profiles |
-| `tailscale` | Tailscale peers, only when Tailscale is installed |
+| `microphone` | Input mute and gain; right-click mute, scroll gain, middle-click source selector; the panel mutes, sets 25/50/75/100 %, switches the input and tests the microphone (3 s recorded and played back) |
+| `brightness` | Backlight percentage on the eye's scale (as niructl shows it, including NIRUWM's software dim below the backlight floor); the panel sets 10/25/50/75/100 % on the chosen display (built-in or DDC monitors from `niructl brightness list`), and night light on/off and 4500/3500/2700 K. Without a backlight it shows only when night light is available |
+| `display` | This bar's screen position; the panel picks laptop screen only, external only, mirror, extend or a saved profile |
+| `tailscale` | Tailscale peers, only when Tailscale is installed; the panel connects or disconnects, chooses the exit node, copies this machine's IP and lists every peer with when it was last seen |
 | `network` | Wired link (`!` = link up without a default route) |
-| `wifi` | Wi-Fi radio and connection; click opens the Wi-Fi selector, right-click the details |
+| `wifi` | Wi-Fi radio and connection; click opens the Wi-Fi selector, right-click the panel: Wi-Fi on/off and the networks nearby (signal, lock, current marked) to connect to |
 | `bluetooth` | On by default, hidden on a computer without Bluetooth. A mark for off, on and connected (the device's name and battery, in the accent colour); right-click power; the panel turns it on or off, connects or disconnects paired devices and pairs a new one (`nirulauncher --bluetooth-pair`). Follows BlueZ's signals, no polling |
 | `powerprofile` | Active power profile; right-click next profile; the panel sets any profile or Automatic |
 | `battery` | Aggregated battery charge and state, red at 15 % or less while discharging, with one notice at 15 % and at 7 %; the panel adds battery health, charge cycles and a 24 h charge graph |
 | `updates` | Available package upgrades (`apt`, `pacman` or `xbps`); the panel checks now or upgrades in a terminal |
-| `niruxupdate` | A newer NIRUX release, or one that needs a new login |
-| `restart` | Programs still running from an older NIRUX version after an update; hidden when none. Left click runs `nirux stale restart`, right click lists which restart automatically and which to reopen |
+| `niruxupdate` | A newer NIRUX release, or one that needs a new login; the panel lists what's new and offers Update now, Update tonight and Update and shut down |
+| `restart` | Programs still running from an older NIRUX version after an update; hidden when none. Left click runs `nirux stale restart`, right click lists which restart automatically and which to reopen, with Restart them now and What's new |
 | `pulse` | CPU and memory, in the accent from 80 °C and red from 90 °C; click for the CPU temperature, a one-minute graph and a system monitor |
-| `uptime`, `sun`, `weather` | Uptime, sunrise/sunset, cached weather (icon and temperature) with an eight-hour rain timeline |
+| `uptime`, `sun`, `weather` | Uptime, sunrise/sunset, cached weather (icon and temperature) with an eight-hour rain timeline; the weather panel switches between `[weather] places` |
 | `tabs` | The windows of a monocle or deck workspace as a tab row where the title goes; click focuses, middle click closes, scroll moves between tabs (NIRUWM 0.43) |
 | `layout` | Current NIRUWM layout; click for the quick list of layouts (and Scroll's column widths), scroll for next/previous, right click for NIRULAYOUT |
 | `mode` | The mode picker: an icon for the active mode; click to choose normal, focus (with minutes), meeting, present, studio or game |
 | `tasks`, `agent` | NIRU/OpenCode task status; OpenCode prompt entry |
 | `scratchpad` | NIRUWM scratchpads; click a row to show or hide one |
-| `dictation` | NIRUDICTATE recording/transcribing mark |
+| `dictation` | NIRUDICTATE recording/transcribing mark; the panel stops, cancels or starts, copies the last text and opens the history |
 | `privacy` | A dot while an app uses the microphone, a camera or NIRUCLIP records the screen, or someone views this machine through NIRUREMOTE; click lists the apps and viewers, with Disconnect per viewer |
 | `remote` | NIRUREMOTE sessions this machine views: a mark and the count, coloured by link health; the panel shows round trip, fps, bit rate and codec, and disconnects. Hidden without a session |
-| `recording` | NIRUCLIP recording timer; right-click stop and save |
+| `recording` | NIRUCLIP recording timer; right-click stop and save; the panel stops, pauses or resumes, recovers and opens the last recording |
 | `share`, `nirusec` | NIRUSHARE inbox entry; NIRUSEC state mark |
-| `dnd`, `notifications` | Do Not Disturb toggle; notification history, with the notification centre, Clear all and Do Not Disturb in the panel (a right click on `notifications` or a middle click on `dnd` opens the centre) |
-| `disk` | Red disk mark and percentage, only while `/` or your home is at least `disk_warn` (90) percent full; click for used/free space and a clean-up with `nirux clean` |
-| `drives` | USB sticks, SD cards and external disks, only while one is attached; middle-click opens, right-click ejects all safely |
+| `dnd`, `notifications` | Do Not Disturb toggle (the panel: 30 min, 1 h, until tomorrow morning, until turned off, calls and reminders only, off); notification history, with the notification centre, Clear all and Do Not Disturb in the panel (a right click on `notifications` or a middle click on `dnd` opens the centre) |
+| `disk` | Red disk mark and percentage, only while `/` or your home is at least `disk_warn` (90) percent full; the panel lists the biggest folders in your home and cleans up with `nirux clean` after a Confirm |
+| `drives` | USB sticks, SD cards and external disks, only while one is attached; middle-click opens, right-click ejects all safely; the panel opens or ejects each drive |
 | `timer` | Focus and egg timer; the panel starts 5, 15, 25, 45 or 60 minutes, pauses, adds or takes minutes and resets; type minutes in it and press Return, Space pauses. On the bar: scroll sets minutes, right-click start/pause, middle-click reset. A notice and the `timer-done` sound at the end |
-| `headset` | Battery of connected Bluetooth devices (headsets, mice); red and one notice at 15 % or less |
+| `headset` | Battery of connected Bluetooth devices (headsets, mice); red and one notice at 15 % or less; the panel plays sound on the headset or the speakers |
 | `quicksettings` | Gear that opens Quick Settings (volume, Wi-Fi, Bluetooth, displays, power, theme, DND, idle, lock) |
-| `clock` | Date and time; click for a Monday-first calendar with ISO week numbers and, when configured, calendar events |
+| `clock` | Date and time; click for a Monday-first calendar with ISO week numbers and, when configured, calendar events, a quick note and a 5/10/25 minute timer |
 
 The full module and panel reference is in
 [docs/CONFIGURATION.md](docs/CONFIGURATION.md).

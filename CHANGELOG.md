@@ -2,6 +2,60 @@
 
 Earlier releases are described in their release notes and commit messages.
 
+## Unreleased
+
+### Added (bar menus)
+
+- Every panel now does what it shows, in one pattern: the state at the top,
+  quick choices with the current one marked (Solid icon, or a filled dot
+  without Nirufont), devices or items under a header, and "More…" (the
+  launcher's view) at the bottom. A row whose tool is missing is left out.
+  Probes for a menu run only while its panel is open, on a worker, cached.
+- Wi-Fi: on or off, the networks nearby (signal, lock for secured, current
+  marked) from NetworkManager's last scan; a known network connects with
+  `nmcli con up`, an open one with `nmcli dev wifi connect`, a new secured
+  one opens the launcher's Wi-Fi view for its password. A rescan is asked
+  for at most every 30 seconds, only while the panel is open.
+- Tailscale: connect or disconnect, the exit node (none or a peer that
+  offers one), "Copy this machine's IP", and every peer with online or when
+  it was last seen.
+- Display: laptop screen only, external screen only, mirror, extend (side by
+  side) and the saved profiles that fit. Layouts go through `niructl display`
+  as a preview, kept with "Keep" in the notification (the laptop screen
+  alone is kept at once).
+- Brightness: 10/25/50/75/100 %, the display they act on when `niructl
+  brightness list --json` names several (DDC monitors when set up), night
+  light on or off and 4500/3500/2700 K. On a desktop without a backlight the
+  module shows its icon when night light is available.
+- Do Not Disturb: for 30 minutes, 1 hour, until tomorrow morning (07:00),
+  until turned off, calls and reminders only, and off (NIRUNOTIFY's timed
+  words; an older NIRUNOTIFY keeps on and off). The status line names
+  meeting, hold and "until HH:MM", and those states count as on.
+- Microphone: 25/50/75/100 % and "Test the microphone" (3 seconds recorded
+  with `niructl audio mic-test`, played back, verdict in a notice).
+- Headset: play sound on the headset or the speakers. Drives: open (in
+  NIRUFM) and eject each drive (`nirubar --drives open|eject DEVICE`).
+- Disk: the biggest folders in your home (`du` with a 20 second cap, kept for
+  ten minutes) and "Clean up…" with a Confirm step showing what `nirux clean`
+  can free; it then runs in a terminal.
+- Recording: stop, pause or resume, recover, open the last recording and its
+  folder. Dictation: stop, cancel or start, copy the last text, history.
+- Clock: a quick note or reminder (the launcher's note) and a 5/10/25 minute
+  timer, or Stop while it runs.
+- Weather: choose between places listed as `[weather] places = [{ name,
+  latitude, longitude }, ...]` in `~/.config/nirubar/config.toml`.
+- NIRUX update: what's new (the release notes' highlights), Update now (in a
+  terminal), Update tonight (turns on the nightly update when it is off) and
+  Update and shut down. Restart: "Restart them now" and "What's new…".
+- `nirubar --menu memo|copy|copy-dictation|mic-test|display|weather-place`:
+  the small jobs these rows start, in a process of their own.
+
+### Changed
+
+- The panels that already had rows (volume, power profile, Bluetooth,
+  media, updates, system monitor, notifications, recording, remote) use the
+  same pattern and Nirufont icons; what they do is unchanged.
+
 ## 0.43.0 (2026-12-12)
 
 ### Changed
