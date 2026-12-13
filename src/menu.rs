@@ -136,7 +136,7 @@ pub fn strict_clock_lines(date: String) -> Vec<String> {
     vec![
         date,
         "Strict focus: only the clock is on the bar".into(),
-        "Super+Shift+Escape also ends it".into(),
+        "Super+Ctrl+Escape also ends it".into(),
     ]
 }
 

@@ -260,7 +260,7 @@ presenting_hide = ["media", "notifications", "agent", "share", "tailscale", "upd
 # Desktop modes decide how much bar you see (`niructl mode list` shows each
 # mode's `bar`). A "quiet" mode (focus) hides these modules; "tray" and
 # "title" may be listed too. A "strict" mode (Strict focus) shows only the
-# clock, whatever this says: click it, or press Super+Shift+Escape, to end it.
+# clock, whatever this says: click it, or press Super+Ctrl+Escape, to end it.
 # Set [] to keep every module in a quiet mode. Needs NIRUWM 0.47 or later
 # (an older NIRUWM refuses the shared file with it), so it starts commented.
 # quiet_hide = ["media", "weather", "sun", "updates", "niruxupdate", "restart", "nirusec", "notifications", "tasks", "agent", "share", "pulse", "uptime", "tray"]
