@@ -21,12 +21,25 @@ use x11rb::{
     rust_connection::RustConnection,
 };
 
+/// How an action row is drawn (see `crate::menu`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RowStyle {
+    /// An ordinary row: chosen with the pointer or the arrow keys.
+    #[default]
+    Normal,
+    /// A dimmed title over a group of rows; never chosen.
+    Header,
+    /// A thin line between groups, half a row high; never chosen.
+    Separator,
+}
+
 /// One clickable row in an action menu.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ActionRow {
     pub label: String,
     pub enabled: bool,
     pub separator: bool,
+    pub header: bool,
 }
 
 /// Coloured dots under a span of a text line, such as a calendar day.

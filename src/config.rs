@@ -69,6 +69,10 @@ pub struct Config {
     pub notices: toml::Value,
     /// NIRUWM-only Scroll columns (`[scroll]`, NIRUWM 0.43.0).
     pub scroll: toml::Value,
+    /// NIRUWM-only desktop modes (`[modes.NAME]` overrides and
+    /// `[[modes.custom]]`, NIRUWM 0.47). Accepted opaquely so the shared
+    /// file loads; the bar learns the modes from `niructl mode list`.
+    pub modes: toml::Value,
     /// NIRUWM-only: no gaps or border with one tiled window (NIRUWM 0.32.0).
     /// Accepted so the shared file loads; the bar does not use it.
     pub smart_gaps: bool,
@@ -136,6 +140,14 @@ pub struct Bar {
     /// notifications and updates stays off a shared screen. Hidden modules
     /// lose their click targets too, exactly as when they have nothing to show.
     pub presenting_hide: Vec<String>,
+    /// Modules hidden while a desktop mode with `bar = "quiet"` is on (focus).
+    /// `tray` and `title` may be listed too. Strict modes show only the clock
+    /// whatever this says.
+    pub quiet_hide: Vec<String>,
+    /// `[bar.contextual]`: modules that show only while they are relevant.
+    pub contextual: Contextual,
+    /// `[bar.history]`: the once-a-minute sampler behind the panel graphs.
+    pub history: History,
     /// Read by `nirux update` only: `true` keeps `modules` on the NIRUX
     /// default list and order at every update; `false` keeps your own list.
     pub follow_default_modules: bool,
@@ -202,6 +214,94 @@ pub struct Bar {
     pub volume_icons: Option<crate::av::VolumeIcons>,
     #[serde(skip)]
     pub media_icons: Option<crate::av::MediaIcons>,
+}
+
+/// `[bar.contextual]`: true (the default) shows a module only while it has
+/// something to say; false shows it all the time, with an idle icon.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Contextual {
+    /// Headset batteries: only while a device reports one.
+    pub headset: bool,
+    /// Removable drives: only while one is plugged in.
+    pub drives: bool,
+    /// NIRUCLIP: only while a recording runs (or needs attention).
+    pub recording: bool,
+    /// NIRUDICTATE: only while it listens or transcribes.
+    pub dictation: bool,
+    /// Media: only while something plays (and a short while after a pause).
+    pub media: bool,
+}
+
+impl Default for Contextual {
+    fn default() -> Self {
+        Self {
+            headset: true,
+            drives: true,
+            recording: true,
+            dictation: true,
+            media: true,
+        }
+    }
+}
+
+impl Contextual {
+    /// Whether `module` is contextual under this configuration.
+    #[allow(dead_code)]
+    pub fn on(&self, module: &str) -> bool {
+        match module {
+            "headset" => self.headset,
+            "drives" => self.drives,
+            "recording" => self.recording,
+            "dictation" => self.dictation,
+            "media" => self.media,
+            _ => false,
+        }
+    }
+}
+
+/// `[bar.history]`: CPU, temperature, memory, network and battery, one
+/// sample a minute, kept in memory and in a small state file.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct History {
+    pub enabled: bool,
+    /// Hours kept, 1 to 24 (the graphs offer 1 h, 6 h and 24 h).
+    pub keep_hours: u32,
+}
+
+impl Default for History {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            keep_hours: 24,
+        }
+    }
+}
+
+/// The modules `[bar] quiet_hide` lists when the file does not: everything
+/// that invites a look away from the work. Volume, microphone, network,
+/// battery, the mode itself and the clock stay.
+pub fn default_quiet_hide() -> Vec<String> {
+    [
+        "media",
+        "weather",
+        "sun",
+        "updates",
+        "niruxupdate",
+        "restart",
+        "nirusec",
+        "notifications",
+        "tasks",
+        "agent",
+        "share",
+        "pulse",
+        "uptime",
+        "tray",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect()
 }
 
 /// The modules `[bar] presenting_hide` lists when the file does not.
@@ -272,6 +372,7 @@ impl Default for Config {
             pip: toml::Value::Table(Default::default()),
             notices: toml::Value::Table(Default::default()),
             scroll: toml::Value::Table(Default::default()),
+            modes: toml::Value::Table(Default::default()),
             smart_gaps: true,
             rules: Vec::new(),
             popup_timeouts: Default::default(),
@@ -349,6 +450,9 @@ impl Default for Bar {
             separator: "|".into(),
             follow_default_modules: true,
             presenting_hide: default_presenting_hide(),
+            quiet_hide: default_quiet_hide(),
+            contextual: Contextual::default(),
+            history: History::default(),
             modules: vec![
                 "workspaces".into(),
                 "tabs".into(),
@@ -1935,6 +2039,38 @@ action = "terminal"
         assert!(c.bar.follow_default_modules);
         let off: Config = toml::from_str("[bar]\nfollow_default_modules = false\n").unwrap();
         assert!(!off.bar.follow_default_modules);
+    }
+
+    #[test]
+    fn niruwm_modes_are_accepted() {
+        let c = Config::from_text(
+            "[modes.focus]\nbar = \"quiet\"\nminutes = 25\n\n[[modes.custom]]\nname = \"deep\"\nlabel = \"Deep work\"\nicon = \"eye-off\"\nbar = \"strict\"\ndnd = \"hold\"\n",
+        )
+        .expect("modes parse");
+        assert!(c.modes.get("focus").is_some());
+        assert_eq!(c.modes["custom"].as_array().map(Vec::len), Some(1));
+    }
+
+    #[test]
+    fn quiet_contextual_and_history_keys() {
+        let d = Config::default();
+        assert_eq!(d.bar.quiet_hide, default_quiet_hide());
+        assert!(d.bar.contextual.on("media") && !d.bar.contextual.on("clock"));
+        assert!(d.bar.history.enabled);
+        assert_eq!(d.bar.history.keep_hours, 24);
+        let c = Config::from_text(
+            "[bar]\nquiet_hide = [\"weather\"]\n\n[bar.contextual]\nheadset = false\n\n[bar.history]\nenabled = false\nkeep_hours = 6\n",
+        )
+        .expect("bar keys parse");
+        assert_eq!(c.bar.quiet_hide, ["weather"]);
+        assert!(!c.bar.contextual.headset && c.bar.contextual.drives);
+        assert!(!c.bar.history.enabled);
+        assert_eq!(c.bar.history.keep_hours, 6);
+        assert!(Config::from_text("[bar.contextual]\nheadsets = true\n").is_err());
+        // The example documents the defaults.
+        let example = Config::from_text(include_str!("../config.example.toml")).unwrap();
+        assert_eq!(example.bar.quiet_hide, default_quiet_hide());
+        assert_eq!(example.bar.contextual, Contextual::default());
     }
 
     #[test]

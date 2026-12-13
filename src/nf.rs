@@ -94,7 +94,9 @@ pub fn layout(name: &str, width: Option<&str>) -> Option<char> {
 /// The Nirufont icon of a NIRUWM work mode, by its name.
 pub fn mode(name: &str) -> Option<char> {
     Some(match name {
-        "normal" => nf::MODE_NORMAL,
+        "normal" | "default" | "clear" => nf::MODE_NORMAL,
+        "strict" => nf::EYE_OFF,
+        "evening" => nf::NIGHT_LIGHT,
         "focus" => nf::MODE_FOCUS,
         "meeting" => nf::MODE_MEETING,
         "present" => nf::MODE_PRESENT,

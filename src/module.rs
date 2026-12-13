@@ -48,7 +48,7 @@ pub struct Control {
 }
 
 impl Control {
-    fn run(key: &str, command: Option<(String, Vec<String>)>) -> Self {
+    pub(crate) fn run(key: &str, command: Option<(String, Vec<String>)>) -> Self {
         Self {
             key: key.into(),
             command,
@@ -56,7 +56,7 @@ impl Control {
         }
     }
 
-    fn ui(key: &str, command: Option<(String, Vec<String>)>) -> Self {
+    pub(crate) fn ui(key: &str, command: Option<(String, Vec<String>)>) -> Self {
         Self {
             key: key.into(),
             command,
@@ -74,6 +74,20 @@ pub struct Action {
     /// Keep the panel open and show it again once the change has landed
     /// (mute, a level, a device): the panel shows the new state.
     pub stay: bool,
+    /// How the row is drawn: an ordinary row, a section header or a
+    /// separator (see `crate::menu`).
+    pub style: crate::popup::RowStyle,
+}
+
+impl Default for Action {
+    fn default() -> Self {
+        Self {
+            label: String::new(),
+            control: None,
+            stay: false,
+            style: crate::popup::RowStyle::Normal,
+        }
+    }
 }
 
 impl Action {
@@ -81,7 +95,7 @@ impl Action {
         Self {
             label: label.into(),
             control: Some(Control::run(key, Some(command(program, args)))),
-            stay: false,
+            ..Self::default()
         }
     }
 
@@ -89,7 +103,7 @@ impl Action {
         Self {
             label: label.into(),
             control: Some(Control::ui(key, Some(command(program, args)))),
-            stay: false,
+            ..Self::default()
         }
     }
 
@@ -111,7 +125,7 @@ impl Action {
         Self {
             label: label.into(),
             control,
-            stay: false,
+            ..Self::default()
         }
     }
 }
@@ -1035,22 +1049,22 @@ impl WorkMode {
             // Plain icons: the mode's name in words.
             return name.to_string();
         }
-        // Nirufont: the mode's own icon, Solid while a mode is on.
-        let nirufont = crate::nf::mode(name)
-            .map(|c| {
-                if name == "normal" {
-                    c
-                } else {
-                    crate::nf::solid(c)
-                }
-            })
+        let default = crate::wmstate::is_default_mode(name);
+        let listed = crate::wmstate::cached_modes()
+            .into_iter()
+            .find(|m| m.name == name);
+        // Nirufont: the mode's own icon (the list's `nirufont` name first),
+        // Solid while a mode is on.
+        let nirufont = listed
+            .as_ref()
+            .and_then(|m| crate::nf::by_name(&m.nirufont))
+            .or_else(|| crate::nf::mode(name))
+            .map(|c| if default { c } else { crate::nf::solid(c) })
             .and_then(crate::nf::usable);
         if let Some(icon) = nirufont {
             return icon.to_string();
         }
-        let listed = crate::wmstate::cached_modes()
-            .into_iter()
-            .find(|m| m.name == name)
+        let listed = listed
             .filter(|m| !m.icon.is_empty())
             .map(|m| crate::render::icon_or(&m.icon, self.icons.mode))
             .filter(|i| !i.is_empty());
@@ -1073,40 +1087,60 @@ fn unix_now() -> u64 {
         .unwrap_or(0)
 }
 
-/// The mode panel's rows: each mode (icon, label, description, the active
-/// one marked with its source), its minute choices when it takes minutes,
-/// and "Back to normal". The second item is the `niructl` arguments, None
-/// for a row that cannot be used now.
+/// The Nirufont icon of a mode: its `nirufont` name from the list, else
+/// the built-in one for its name.
+fn mode_icon(m: &crate::wmstate::ModeEntry) -> Option<char> {
+    crate::nf::by_name(&m.nirufont).or_else(|| crate::nf::mode(&m.name))
+}
+
+/// A mode's row label: its icon (Solid when it is the active one) and
+/// label, with the old `●`/`○` marks and glyph without Nirufont.
+fn mode_choice(icon: Option<char>, glyph: &str, on: bool, text: &str) -> String {
+    match icon.and_then(crate::nf::usable) {
+        Some(_) => crate::menu::choice(icon, on, text),
+        None if glyph.is_empty() => chosen(on, text),
+        None => chosen(on, &format!("{glyph} {text}")),
+    }
+}
+
+/// The mode panel's rows: each mode as a quick choice (icon, label,
+/// description; the active one marked, with its source), 25/50/90 minute
+/// choices under a mode that takes minutes, and "Default" at the end. The
+/// second item is the `niructl` arguments, None for a row that cannot be
+/// used now.
 pub fn mode_rows(
     list: &[crate::wmstate::ModeEntry],
     active: &str,
     source: &str,
 ) -> Vec<(String, Option<Vec<String>>)> {
-    let label_width = list
+    let modes: Vec<&crate::wmstate::ModeEntry> = list
         .iter()
-        .filter(|m| m.name != "normal")
-        .map(|m| m.label.chars().count().max(m.name.chars().count()))
+        .filter(|m| !crate::wmstate::is_default_mode(&m.name))
+        .collect();
+    let label_of = |m: &crate::wmstate::ModeEntry| {
+        if m.label.is_empty() {
+            m.name.clone()
+        } else {
+            m.label.clone()
+        }
+    };
+    let label_width = modes
+        .iter()
+        .map(|m| label_of(m).chars().count())
         .max()
         .unwrap_or(0);
     let mut rows = Vec::new();
-    for m in list.iter().filter(|m| m.name != "normal") {
+    for m in &modes {
         let on = m.name == active;
-        let label = if m.label.is_empty() {
-            &m.name
-        } else {
-            &m.label
-        };
+        let label = label_of(m);
         let pad = label_width.saturating_sub(label.chars().count());
-        let icon = crate::nf::mode(&m.name)
-            .and_then(crate::nf::usable)
-            .map(String::from)
-            .unwrap_or_else(|| crate::render::icon_or(&m.icon, MODE_GLYPH));
-        let mut text = format!("{icon} {label}{}  {}", " ".repeat(pad), m.description);
+        let mut text = format!("{label}{}  {}", " ".repeat(pad), m.description);
         if on {
             text.push_str(&format!(" [{}]", crate::wmstate::describe_source(source)));
         }
+        let glyph = crate::render::icon_or(&m.icon, MODE_GLYPH);
         rows.push((
-            chosen(on, text.trim_end()),
+            mode_choice(mode_icon(m), &glyph, on, text.trim_end()),
             Some(vec!["mode".into(), "set".into(), m.name.clone()]),
         ));
         if m.takes_minutes {
@@ -1124,10 +1158,21 @@ pub fn mode_rows(
             }
         }
     }
-    let normal = active.is_empty() || active == "normal";
+    let normal = crate::wmstate::is_default_mode(active);
+    // NIRUWM 0.47 calls it `mode default`; an older one knows `mode clear`.
+    let verb = if list.iter().any(|m| m.name == "default") {
+        "default"
+    } else {
+        "clear"
+    };
+    let default_label = list
+        .iter()
+        .find(|m| m.name == "default")
+        .map(label_of)
+        .unwrap_or_else(|| "Default".into());
     rows.push((
-        chosen(normal, "Back to normal"),
-        (!normal).then(|| vec!["mode".into(), "clear".into()]),
+        mode_choice(Some(crate::nf::MODE_NORMAL), "", normal, &default_label),
+        (!normal).then(|| vec!["mode".into(), verb.into()]),
     ));
     rows
 }
@@ -1219,13 +1264,20 @@ impl Module for WorkMode {
                     }
                 })
                 .unwrap_or_else(|| active.clone());
-            let mut lines = vec![if active == "normal" {
-                "Normal: no mode is on".to_string()
+            let entry = list.iter().find(|m| m.name == active);
+            let mut lines = vec![if crate::wmstate::is_default_mode(&active) {
+                "Default: this computer's own settings".to_string()
             } else {
                 format!("{label}, {}", crate::wmstate::describe_source(&source))
             }];
             if let Some(until) = until.filter(|u| *u > unix_now()) {
                 lines.push(format!("{} min left", minutes_left(until, unix_now())));
+            }
+            if let Some(d) = entry
+                .map(|m| m.description.clone())
+                .filter(|d| !d.is_empty() && !crate::wmstate::is_default_mode(&active))
+            {
+                lines.push(d);
             }
             return Some(("Mode".into(), lines));
         }
@@ -1284,7 +1336,7 @@ impl Module for WorkMode {
             ),
         };
         let program = niructl.to_string_lossy().to_string();
-        mode_rows(&list, &active, &source)
+        let mut rows: Vec<Action> = mode_rows(&list, &active, &source)
             .into_iter()
             .map(|(label, args)| match args {
                 Some(args) => {
@@ -1293,7 +1345,10 @@ impl Module for WorkMode {
                 }
                 None => Action::from_control(label, None),
             })
-            .collect()
+            .collect();
+        rows.push(crate::menu::separator());
+        rows.push(crate::menu::more_row("modes"));
+        rows
     }
 }
 
@@ -3495,6 +3550,7 @@ impl Module for TimerModule {
             label,
             control: timer_command(args),
             stay: true,
+            ..Action::default()
         };
         match state.run {
             Run::Idle => {
@@ -5196,6 +5252,9 @@ mod tests {
             description: format!("{n} things"),
             active: false,
             takes_minutes: minutes,
+            bar: String::new(),
+            nirufont: String::new(),
+            custom: false,
         };
         let list = vec![
             entry("normal", false),
@@ -5213,12 +5272,28 @@ mod tests {
             ["mode", "set", "focus", "--minutes", "50"]
         );
         let back = rows.last().unwrap();
-        assert_eq!(back.0, "○ Back to normal");
+        assert_eq!(back.0, "○ Default");
         assert_eq!(back.1.as_deref().unwrap(), ["mode", "clear"]);
         // Already normal: the row is shown, marked, and does nothing.
         let rows = mode_rows(&list, "normal", "manual");
-        assert_eq!(rows.last().unwrap().0, "● Back to normal");
+        assert_eq!(rows.last().unwrap().0, "● Default");
         assert!(rows.last().unwrap().1.is_none());
+        // NIRUWM 0.47: `default` is in the list, and ends a mode by name.
+        let mut new = list.clone();
+        new[0] = entry("default", false);
+        new.push(entry("strict", false));
+        let rows = mode_rows(&new, "strict", "manual");
+        assert_eq!(
+            rows.last().unwrap().1.as_deref().unwrap(),
+            ["mode", "default"]
+        );
+        assert!(rows.iter().all(|r| !r.0.contains("default things")));
+        assert!(rows.iter().any(|r| r.0.starts_with("● I strict")));
+        assert!(mode_rows(&new, "default", "manual")
+            .last()
+            .unwrap()
+            .1
+            .is_none());
         assert_eq!(minutes_left(1_000_061, 1_000_000), 2);
     }
 
