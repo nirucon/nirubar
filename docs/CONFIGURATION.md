@@ -116,6 +116,76 @@ presenting_hide = ["media", "notifications", "agent", "share", "tailscale", "upd
 `presenting_hide = []` keeps every module. The bar shows no presenting mark of
 its own; the privacy dot still shows NIRUCLIP screen recording.
 
+## Quiet and strict bars
+
+A NIRUWM desktop mode can ask for a smaller bar with its `bar` field
+(`niructl mode list --json`, NIRUWM 0.47): `full`, `quiet` or `strict`. The
+default mode always gets the full bar.
+
+- `quiet` hides the modules in `quiet_hide` (`tray`, `title` and `tabs` are
+  accepted as names too). The default keeps what you need while working
+  (workspaces, layout, mode, volume, microphone, brightness, network, battery,
+  clock) and hides the rest:
+
+  ```toml
+  [bar]
+  quiet_hide = ["media", "weather", "sun", "updates", "niruxupdate", "restart", "nirusec", "notifications", "tasks", "agent", "share", "pulse", "uptime", "tray"]
+  ```
+
+- `strict` shows only the clock (no workspaces, title, tray or other
+  module). The clock's panel then has one choice, End strict focus, which
+  runs `niructl mode default`, and a More row to the launcher's modes view.
+
+## Contextual modules
+
+Some modules matter only now and then. With `[bar.contextual]` (all on by
+default) they show only while relevant and leave about a second after
+(media: 20 seconds after it stops playing, so a short pause does not move the
+bar). A module set to `false` stays on the bar with an idle icon.
+
+```toml
+[bar.contextual]
+headset = true     # while a Bluetooth device reports its battery
+drives = true      # while a USB stick or SD card is plugged in
+recording = true   # while NIRUCLIP records (or needs attention)
+dictation = true   # while NIRUDICTATE listens or transcribes
+media = true       # while something plays
+```
+
+## History graphs
+
+The bar keeps one sample a minute of CPU use, CPU temperature, memory, swap,
+network traffic and battery charge, read from /proc and /sys in its own event
+loop (no thread, no extra process). The rings hold `keep_hours` hours (at
+most 24) and are written to `~/.local/state/nirubar/history` every 15 minutes
+and at exit, so a restart keeps them. The `pulse`, `uptime`, `network` and
+`battery` panels draw them as graphs with a 1 h, 6 h or 24 h range (click the
+range, or Left and Right) and min, max and now labels.
+
+Network totals count the real interfaces only. Loopback and virtual
+interfaces (docker, veth, br-, virbr, vnet, tun, tap, wg, vmnet, vboxnet, zt,
+lxc) are ignored. Tailscale (`tailscale0`) is listed on its own line and is
+not part of the totals, since its traffic also passes the physical interface.
+
+```toml
+[bar.history]
+enabled = true
+keep_hours = 24
+```
+
+## Sliders and live rows
+
+The volume, microphone and brightness panels have sliders: click or drag on
+the track, scroll (2 % a step), or focus one with Up and Down and move it with
+Left and Right (5 %). The value goes out while you drag, at most about eight
+times a second, and the last value always goes out when you let go. Volume
+uses `wpctl set-volume`, the microphone `niructl audio mic-level set`, and
+brightness `niructl brightness set N [--display NAME]`, one slider per display
+from `niructl brightness list --json` (the built-in backlight without it).
+While the microphone panel is open, a level meter shows the input from a small
+`pw-record` stream (8 kHz, mono); it stops when the panel closes and is not
+counted by the privacy dot.
+
 ## Attention colour
 
 Urgent workspace cells use a semantic attention colour. The ten built-in

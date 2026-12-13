@@ -39,10 +39,6 @@ impl Range {
         let i = Self::ALL.iter().position(|r| *r == self).unwrap_or(1) as i32;
         Self::ALL[(i + delta).rem_euclid(3) as usize]
     }
-
-    pub fn index(self) -> usize {
-        Self::ALL.iter().position(|r| *r == self).unwrap_or(1)
-    }
 }
 
 /// What the numbers are.

@@ -327,6 +327,12 @@ pub trait Module {
     /// Something in [`Module::watches`] changed (any module's): a sampler
     /// can look again now.
     fn woken(&mut self) {}
+    /// A contextual module (`[bar.contextual]`) is shown while it has text;
+    /// this can narrow that (media: only while something plays). None
+    /// lets the text decide.
+    fn relevant(&self) -> Option<bool> {
+        None
+    }
 }
 
 /// `$XDG_STATE_HOME/<rest>` (default `~/.local/state/<rest>`).
@@ -715,9 +721,6 @@ impl Module for Battery {
                 let mut lines = status::battery_detail(&b);
                 if let Some(health) = status::battery_health() {
                     lines.extend(status::health_detail(&health));
-                }
-                if let Some(graph) = crate::battery_history::panel_line() {
-                    lines.push(graph);
                 }
                 Some(("Battery".into(), lines))
             }
@@ -3117,6 +3120,9 @@ impl Module for Media {
     }
     fn progress(&self) -> Option<f32> {
         self.progress
+    }
+    fn relevant(&self) -> Option<bool> {
+        Some(self.sample.snapshot().is_some_and(|m| m.playing))
     }
     fn popup(&mut self) -> Option<(String, Vec<String>)> {
         let players = av::Media::players();

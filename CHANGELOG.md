@@ -4,6 +4,36 @@ Earlier releases are described in their release notes and commit messages.
 
 ## Unreleased
 
+### Added
+
+- Panels follow one pattern: status lines, quick choices, devices, then a
+  More… row that opens the launcher's view. The current choice has the Solid
+  icon; sections are separated by thin rules.
+- Sliders in the volume, microphone and brightness panels (one per display
+  from `niructl brightness list --json`): click, drag, scroll 2 %, or Up/Down
+  and Left/Right. The command goes out debounced while dragging and once more
+  on release, and only the slider's row repaints.
+- A live microphone level meter while the microphone panel is open (a small
+  `pw-record` stream, stopped when the panel closes, ignored by the privacy
+  dot).
+- History graphs: one sample a minute of CPU, temperature, memory, swap,
+  network and battery, kept 24 h in `~/.local/state/nirubar/history`, drawn
+  in the pulse, uptime, network and battery panels with 1 h, 6 h and 24 h
+  ranges. Network totals for today per interface; Tailscale is shown apart
+  and not counted. `[bar.history] enabled, keep_hours`.
+- Contextual modules, on by default (`[bar.contextual]`): headset, drives,
+  recording, dictation and media show only while relevant and leave after a
+  short linger, without moving the bar back and forth.
+- Quiet and strict bars for NIRUWM desktop modes (the mode's `bar` field):
+  quiet hides `[bar] quiet_hide`, strict shows only the clock, whose panel
+  ends strict focus (`niructl mode default`).
+- The mode panel lists every mode with its Nirufont icon (Solid when active),
+  25, 50 and 90 minutes under the modes that take minutes, Default last and
+  More… to the launcher's modes view.
+- `tests/popups.sh`: panels, sliders, meter, graphs, contextual modules,
+  quiet and strict bars and a single SIGTERM with a panel open, in a private
+  Xvfb with fixtures only.
+
 ### Added (bar menus)
 
 - Every panel now does what it shows, in one pattern: the state at the top,
@@ -52,6 +82,10 @@ Earlier releases are described in their release notes and commit messages.
 
 ### Changed
 
+- The battery panel draws its charge as a graph instead of a line of block
+  characters.
+- The mode panel's "Back to normal" row is now "Default" (`niructl mode
+  default`, or `mode clear` with an older NIRUWM).
 - The panels that already had rows (volume, power profile, Bluetooth,
   media, updates, system monitor, notifications, recording, remote) use the
   same pattern and Nirufont icons; what they do is unchanged.

@@ -397,7 +397,8 @@ fn progress_only_changes_repaint_a_paused_short_title() {
     std::fs::create_dir_all(directory.join("config/niruwm")).unwrap();
     std::fs::write(
         directory.join("config/niruwm/config.toml"),
-        "[bar]\nmodules = [\"media\"]\nicons = false\ntray = false\n",
+        // A paused player: shown although nothing plays (contextual off).
+        "[bar]\nmodules = [\"media\"]\nicons = false\ntray = false\n[bar.contextual]\nmedia = false\n",
     )
     .unwrap();
     std::fs::write(directory.join("position"), "10").unwrap();
@@ -1586,7 +1587,7 @@ fn reading_panels_stay_open_past_the_global_timeout_and_quick_panels_close() {
     std::fs::create_dir_all(directory.join("nirubar")).unwrap();
     let config = directory.join("niruwm/config.toml");
     let shared = |module: &str| {
-        format!("theme = \"niru-noir\"\n[bar]\nmodules = [{module:?}]\nicons = false\ntray = false\npopup_timeout_seconds = 1\n")
+        format!("theme = \"niru-noir\"\n[bar]\nmodules = [{module:?}]\nicons = false\ntray = false\npopup_timeout_seconds = 1\n[bar.history]\nenabled = false\n")
     };
     std::fs::write(&config, shared("clock")).unwrap();
     let (c, screen) = x11rb::connect(None).unwrap();
@@ -1666,7 +1667,8 @@ fn reading_panels_stay_open_past_the_global_timeout_and_quick_panels_close() {
         "Escape closes a reading panel"
     );
 
-    // Uptime is a quick panel: it closes after about a second.
+    // Uptime is a quick panel: it closes after about a second (without
+    // the history, whose graphs would make it a reading panel).
     std::fs::write(&config, shared("uptime")).unwrap();
     bump_config_serial(&c, root, 1);
     thread::sleep(Duration::from_millis(500));

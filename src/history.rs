@@ -78,9 +78,6 @@ pub enum Metric {
     /// Kilobytes received, all counted interfaces.
     Down,
     Up,
-    /// Kilobytes over Tailscale (not in Down/Up).
-    TailDown,
-    TailUp,
 }
 
 /// Raw counters kept between samples.
@@ -371,8 +368,6 @@ impl History {
             Metric::Battery => small(&self.battery),
             Metric::Down => big(&self.down),
             Metric::Up => big(&self.up),
-            Metric::TailDown => big(&self.tail_down),
-            Metric::TailUp => big(&self.tail_up),
         };
         // The history ends at the last sample; minutes since then (the bar
         // was asleep) are gaps up to now.
@@ -746,7 +741,8 @@ mod tests {
         let mut h = History::new(24);
         h.demo(unix_now());
         assert_eq!(h.cpu.len(), DAY);
-        assert!(h.has(Metric::Temp) && h.has(Metric::TailDown));
+        assert!(h.has(Metric::Temp) && h.has(Metric::Up));
+        assert!(h.tail_down.ordered().iter().any(|v| *v > 0));
         assert!(h.today_total().0 > 0);
     }
 }
