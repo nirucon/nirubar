@@ -47,12 +47,69 @@ pub struct Mode {
     /// Unix seconds when a timed mode ends.
     pub until: Option<u64>,
     pub available: Vec<String>,
+    /// What the bar shows in this mode: `full`, `quiet` or `strict`
+    /// (NIRUWM 0.47); empty from an older window manager.
+    pub bar: String,
+}
+
+/// The built-in default mode under any of its names.
+pub fn is_default_mode(name: &str) -> bool {
+    matches!(name, "" | "normal" | "default" | "clear")
 }
 
 impl Mode {
     pub fn is_normal(&self) -> bool {
-        self.active.is_empty() || self.active == "normal"
+        is_default_mode(&self.active)
     }
+}
+
+/// How the bar looks in a mode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum BarMode {
+    #[default]
+    Full,
+    /// The modules in `[bar] quiet_hide` are hidden.
+    Quiet,
+    /// Only the clock.
+    Strict,
+}
+
+impl BarMode {
+    pub fn parse(text: &str) -> Self {
+        match text {
+            "quiet" => BarMode::Quiet,
+            "strict" => BarMode::Strict,
+            _ => BarMode::Full,
+        }
+    }
+}
+
+/// The bar mode right now: the streamed mode's `bar` field, else the mode
+/// list's entry for the active mode (an event without the field), else
+/// full. A closed stream is always full: nothing can end a strict bar then.
+pub fn bar_mode() -> BarMode {
+    let mode = shared()
+        .lock()
+        .ok()
+        .filter(|s| s.connected)
+        .and_then(|s| s.mode.clone());
+    let Some(mode) = mode else {
+        return BarMode::Full;
+    };
+    bar_mode_of(&mode, &cached_modes())
+}
+
+pub fn bar_mode_of(mode: &Mode, list: &[ModeEntry]) -> BarMode {
+    if mode.is_normal() {
+        return BarMode::Full;
+    }
+    if !mode.bar.is_empty() {
+        return BarMode::parse(&mode.bar);
+    }
+    list.iter()
+        .find(|m| m.name == mode.active)
+        .map(|m| BarMode::parse(&m.bar))
+        .unwrap_or_default()
 }
 
 /// Everything the stream told us.
@@ -290,6 +347,11 @@ fn parse_mode(value: &Value) -> Mode {
                     .collect()
             })
             .unwrap_or_default(),
+        bar: value
+            .get("bar")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
     }
 }
 
@@ -500,6 +562,12 @@ pub struct ModeEntry {
     pub description: String,
     pub active: bool,
     pub takes_minutes: bool,
+    /// `full`, `quiet` or `strict` (NIRUWM 0.47); empty before.
+    pub bar: String,
+    /// The Nirufont icon name (`eye-off`, `night-light`, `mode-normal`).
+    pub nirufont: String,
+    /// A mode from the user's `[[modes.custom]]`.
+    pub custom: bool,
 }
 
 pub fn parse_modes(value: &Value) -> Vec<ModeEntry> {
@@ -519,6 +587,9 @@ pub fn parse_modes(value: &Value) -> Vec<ModeEntry> {
                         .get("takes_minutes")
                         .and_then(Value::as_bool)
                         .unwrap_or(false),
+                    bar: text(r, "bar"),
+                    nirufont: text(r, "nirufont"),
+                    custom: r.get("custom").and_then(Value::as_bool).unwrap_or(false),
                 })
                 .collect()
         })
@@ -696,6 +767,37 @@ mod tests {
         let m = parse_modes(&v);
         assert!(m[0].active && m[0].takes_minutes);
         assert!(!m[1].takes_minutes);
+    }
+
+    #[test]
+    fn the_bar_field_follows_the_mode() {
+        let mut s = State::default();
+        s.apply(r#"{"event":"mode","active":"strict","source":"manual","until":null,"available":[],"bar":"strict"}"#);
+        let m = s.mode.clone().unwrap();
+        assert_eq!(bar_mode_of(&m, &[]), BarMode::Strict);
+        // An event without the field: the list decides.
+        s.apply(
+            r#"{"event":"mode","active":"focus","source":"manual","until":null,"available":[]}"#,
+        );
+        let m = s.mode.clone().unwrap();
+        let list = parse_modes(
+            &serde_json::from_str(r#"[{"name":"focus","label":"Focus","bar":"quiet","nirufont":"mode-focus"},{"name":"mine","custom":true}]"#)
+                .unwrap(),
+        );
+        assert_eq!(bar_mode_of(&m, &list), BarMode::Quiet);
+        assert_eq!(bar_mode_of(&m, &[]), BarMode::Full);
+        assert_eq!(list[0].nirufont, "mode-focus");
+        assert!(list[1].custom && !list[0].custom);
+        // The default mode under every name is a full bar.
+        for name in ["default", "normal", "clear", ""] {
+            let m = Mode {
+                active: name.into(),
+                bar: "strict".into(),
+                ..Mode::default()
+            };
+            assert!(m.is_normal());
+            assert_eq!(bar_mode_of(&m, &[]), BarMode::Full);
+        }
     }
 
     #[test]

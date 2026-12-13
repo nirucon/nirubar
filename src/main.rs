@@ -6,27 +6,32 @@
 //!
 //! The bar runs as a separate process, so a bar crash never takes the window
 //! manager with it.
+// TEMPORARY: the new panel helpers are wired into the bar in the next commit.
+#![allow(dead_code)]
 
 mod ambient;
 mod audio_monitor;
 mod av;
 // The same file as NIRUWM's; the bar only reads levels.
-#[allow(dead_code)]
 mod backlight;
 mod battery_history;
 mod bluetooth;
 mod calendar;
 mod config;
+mod contextual;
 mod dictation;
 mod disk;
 mod displays;
 mod drives;
 mod editor;
+mod graph;
 mod headset;
 mod helpers;
+mod history;
 mod ics;
 mod layout;
 mod media_monitor;
+mod menu;
 mod microphone;
 mod module;
 mod nf;
@@ -47,6 +52,7 @@ mod rt;
 mod scratchpad;
 mod scroll;
 mod share;
+mod slider;
 mod sni;
 mod sni_watcher;
 mod status;
@@ -2863,6 +2869,7 @@ impl Bar {
                 label: row.label.clone(),
                 enabled: row.enabled,
                 separator: row.separator,
+                header: false,
             })
             .collect();
         let title = if !item.title.is_empty() {
@@ -2931,11 +2938,13 @@ impl Bar {
                 label: scratchpad::row(slot, &self.window_title(slot.window)),
                 enabled: true,
                 separator: false,
+                header: false,
             })
             .collect();
         actions.push(popup::ActionRow {
             label: "Super+Alt+Shift+1-9: send a window".into(),
             enabled: false,
+            header: false,
             separator: false,
         });
         self.popup = Some(popup::Popup::open(
@@ -3140,7 +3149,7 @@ impl Bar {
             .get_mut(index)
             .map(|m| m.actions())
             .unwrap_or_default();
-        if !actions.is_empty() {
+        if !actions.is_empty() && !menu::has_more(&actions) {
             if let Some(control) = self.modules.get(index).and_then(|m| m.controls()) {
                 actions.push(module::Action::from_control(
                     "Open settings…",
@@ -3153,7 +3162,8 @@ impl Bar {
             .map(|a| popup::ActionRow {
                 label: a.label.clone(),
                 enabled: a.control.is_some(),
-                separator: false,
+                separator: a.style == popup::RowStyle::Separator,
+                header: a.style == popup::RowStyle::Header,
             })
             .collect();
         let controls = controls && actions.is_empty();
