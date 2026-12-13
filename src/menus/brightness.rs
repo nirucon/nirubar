@@ -64,7 +64,11 @@ fn read_list() -> Option<Vec<Screen>> {
 /// The list is read when the panel opens (DDC answers slowly; niructl
 /// caches it) and kept for half a minute.
 pub fn lister() -> OnDemand<Vec<Screen>> {
-    OnDemand::new(Duration::from_secs(30), Duration::from_millis(600), read_list)
+    OnDemand::new(
+        Duration::from_secs(30),
+        Duration::from_millis(600),
+        read_list,
+    )
 }
 
 /// Which display the presets act on: `memo` (a name, or "all"), else the
@@ -115,6 +119,7 @@ pub fn rows(input: &Input) -> Vec<Action> {
             ));
         }
     }
+    let mut targets = Vec::new();
     if several {
         for s in &screens {
             let icon = if s.kind == "backlight" {
@@ -132,7 +137,7 @@ pub fn rows(input: &Input) -> Vec<Action> {
                 &["--menu", "memo", MEMO, &s.name],
                 true,
             ) {
-                rows.push(row);
+                targets.push(row);
             }
         }
         if let Some(row) = own(
@@ -145,11 +150,13 @@ pub fn rows(input: &Input) -> Vec<Action> {
             &["--menu", "memo", MEMO, "all"],
             true,
         ) {
-            rows.push(row);
+            targets.push(row);
         }
     }
+    super::section(&mut rows, "Display", targets);
+    let mut night = Vec::new();
     if input.night_light {
-        rows.push(stay(
+        night.push(stay(
             label(
                 if input.night.is_some() {
                     nf::NIGHT_LIGHT_OFF
@@ -164,11 +171,14 @@ pub fn rows(input: &Input) -> Vec<Action> {
             ),
             "nightlight",
             "niructl",
-            &["nightlight", if input.night.is_some() { "off" } else { "on" }],
+            &[
+                "nightlight",
+                if input.night.is_some() { "off" } else { "on" },
+            ],
         ));
         for k in [4500u32, 3500, 2700] {
             let n = k.to_string();
-            rows.push(stay(
+            night.push(stay(
                 pick(
                     nf::COLOR_TEMPERATURE,
                     input.night == Some(k),
@@ -180,6 +190,7 @@ pub fn rows(input: &Input) -> Vec<Action> {
             ));
         }
     }
+    super::section(&mut rows, "Night light", night);
     rows
 }
 
@@ -275,7 +286,7 @@ mod tests {
             night: None,
         });
         assert_eq!(labels(&rows)[0], "Night light on");
-        assert_eq!(rows.len(), 4);
+        assert_eq!(labels(&rows).len(), 4);
         let none = super::rows(&Input {
             screens: None,
             builtin: None,

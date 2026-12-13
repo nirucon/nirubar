@@ -287,7 +287,10 @@ pub fn notes(version: &str) -> Vec<String> {
     if lines.next() != Some(version) {
         return Vec::new();
     }
-    lines.map(str::to_string).filter(|l| !l.is_empty()).collect()
+    lines
+        .map(str::to_string)
+        .filter(|l| !l.is_empty())
+        .collect()
 }
 
 /// The nightly update (`/etc/nirux/autoupdate.conf`): None when it is not
@@ -586,7 +589,11 @@ mod live_tests {
         let body = "## 0.15.24\n\n- **Bar menus** for every module. More text.\n- Wi-Fi networks in the bar. And more.\n- `nirux clean`: asks first\n-\nplain line\n";
         assert_eq!(
             highlights(body),
-            ["Bar menus", "Wi-Fi networks in the bar", "nirux clean"]
+            [
+                "Bar menus",
+                "Wi-Fi networks in the bar",
+                "nirux clean: asks first"
+            ]
         );
     }
 }

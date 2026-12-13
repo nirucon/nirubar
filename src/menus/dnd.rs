@@ -79,7 +79,10 @@ pub fn rows(dnd: Option<&Dnd>, timed: bool, program: &str, lead: &[&str]) -> Vec
     };
     let mut rows = Vec::new();
     if timed {
-        rows.push(row(level(false, "For 30 minutes"), &["on", "--minutes", "30"]));
+        rows.push(row(
+            level(false, "For 30 minutes"),
+            &["on", "--minutes", "30"],
+        ));
         rows.push(row(level(false, "For 1 hour"), &["on", "--minutes", "60"]));
         rows.push(row(
             level(
@@ -163,7 +166,10 @@ mod tests {
         assert!(parse("dnd maybe").is_none());
         assert!(parse("error").is_none());
         assert!(parse("").is_none());
-        assert_eq!(line(parse("dnd meeting until 10:30").as_ref()), "Do Not Disturb is on for calls and reminders only until 10:30");
+        assert_eq!(
+            line(parse("dnd meeting until 10:30").as_ref()),
+            "Do Not Disturb is on for calls and reminders only until 10:30"
+        );
         assert_eq!(line(None), "Do Not Disturb is unavailable");
     }
 

@@ -19,32 +19,46 @@ pub mod extra;
 pub mod tailscale;
 pub mod wifi;
 
-use crate::module::{chosen, Action, Control};
+use crate::module::{Action, Control};
 use crate::nf;
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
-/// `text` led by `icon` when the bar draws Nirufont icons, else `text`.
+/// `text` led by `icon` (Outline) when the bar draws Nirufont icons, else
+/// `text` (bar-core's `menu::labelled`).
 pub(crate) fn label(icon: char, text: &str) -> String {
-    match nf::usable(nf::outline(icon)) {
-        Some(c) => format!("{c} {text}"),
-        None => text.to_string(),
-    }
+    crate::menu::labelled(Some(nf::outline(icon)), text)
 }
 
 /// A choice: its icon Solid when it is the current one, Outline otherwise.
-/// Without Nirufont the old filled and empty dots mark it.
+/// Without Nirufont the old filled and empty dots mark it
+/// (bar-core's `menu::choice`).
 pub(crate) fn pick(icon: char, current: bool, text: &str) -> String {
-    let drawn = if current {
-        nf::solid(icon)
-    } else {
-        nf::outline(icon)
-    };
-    match nf::usable(drawn) {
-        Some(c) => format!("{c} {text}"),
-        None => chosen(current, text),
+    crate::menu::choice(Some(nf::outline(icon)), current, text)
+}
+
+/// `items` under a section header (and a separator when rows come
+/// before), or nothing when there are no items.
+pub(crate) fn section(rows: &mut Vec<Action>, title: &str, items: Vec<Action>) {
+    if items.is_empty() {
+        return;
     }
+    if !rows.is_empty() {
+        rows.push(crate::menu::separator());
+    }
+    rows.push(crate::menu::section_header(title));
+    rows.extend(items);
+}
+
+/// The rows, then "More…" (the launcher's `view`) at the bottom when the
+/// launcher is installed and there is something above it.
+pub(crate) fn finish(mut rows: Vec<Action>, view: &str) -> Vec<Action> {
+    if !rows.is_empty() && present("nirulauncher") {
+        rows.push(crate::menu::separator());
+        rows.push(crate::menu::more_row(view));
+    }
+    rows
 }
 
 /// A choice without an icon of its own (a level, a time): a radio mark.
@@ -284,9 +298,20 @@ pub(crate) fn size(bytes: u64) -> String {
 pub(crate) mod testing {
     use crate::module::Action;
 
-    /// The labels of a list of rows.
+    /// The labels of the rows that can be chosen (no headers, no lines).
     pub fn labels(rows: &[Action]) -> Vec<String> {
-        rows.iter().map(|r| r.label.clone()).collect()
+        rows.iter()
+            .filter(|r| r.style == crate::popup::RowStyle::Normal)
+            .map(|r| r.label.clone())
+            .collect()
+    }
+
+    /// The section headers, in order.
+    pub fn headers(rows: &[Action]) -> Vec<String> {
+        rows.iter()
+            .filter(|r| r.style == crate::popup::RowStyle::Header)
+            .map(|r| r.label.clone())
+            .collect()
     }
 
     /// The command line of the row whose label contains `part`.
@@ -297,7 +322,12 @@ pub(crate) mod testing {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        Some(std::iter::once(name).chain(args.iter().cloned()).collect::<Vec<_>>().join(" "))
+        Some(
+            std::iter::once(name)
+                .chain(args.iter().cloned())
+                .collect::<Vec<_>>()
+                .join(" "),
+        )
     }
 }
 
@@ -342,7 +372,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("nirubar-memo-{}", std::process::id()));
         let path = dir.join("menu/t");
         set_memo_at(&path, "eDP-1").unwrap();
-        assert_eq!(memo_at(&path, Duration::from_secs(60)).as_deref(), Some("eDP-1"));
+        assert_eq!(
+            memo_at(&path, Duration::from_secs(60)).as_deref(),
+            Some("eDP-1")
+        );
         set_memo_at(&path, "").unwrap();
         assert_eq!(memo_at(&path, Duration::from_secs(60)), None);
         std::fs::remove_dir_all(&dir).ok();

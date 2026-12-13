@@ -170,9 +170,7 @@ fn area(mode: &str) -> i64 {
 pub fn profile(state: &State, layout: Layout) -> Option<Value> {
     let internal = state.outputs.iter().find(|o| o.internal);
     let externals: Vec<&Output> = state.outputs.iter().filter(|o| !o.internal).collect();
-    let entry = |o: &Output, mode: &str, x: i64, primary: bool| {
-        json!({"name": o.name, "mode": mode, "position": format!("{x}x0"), "rotation": "normal", "primary": primary})
-    };
+    let entry = |o: &Output, mode: &str, x: i64, primary: bool| json!({"name": o.name, "mode": mode, "position": format!("{x}x0"), "rotation": "normal", "primary": primary});
     let (name, outputs) = match layout {
         Layout::Laptop => (
             "Laptop screen only",
@@ -266,15 +264,17 @@ pub fn rows(state: Option<&State>) -> Vec<Action> {
             "Extend (side by side)",
         );
     }
+    let mut saved = Vec::new();
     for p in state.profiles.iter().filter(|p| p.loadable).take(8) {
         let name: String = p.name.chars().take(30).collect();
-        rows.push(super::stay(
+        saved.push(super::stay(
             label(nf::LAYOUT, &format!("Profile: {name}")),
             "display-profile",
             "niructl",
             &["display", "apply", &p.name],
         ));
     }
+    super::section(&mut rows, "Saved profiles", saved);
     rows
 }
 
@@ -315,12 +315,7 @@ pub fn cli(args: &[String]) -> i32 {
     }
     let token = super::output("niructl", &["display", "status", "--json"], 5, 512 * 1024)
         .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        .and_then(|v| {
-            v.get("preview")?
-                .get("token")?
-                .as_str()
-                .map(str::to_string)
-        });
+        .and_then(|v| v.get("preview")?.get("token")?.as_str().map(str::to_string));
     let Some(token) = token else {
         return 0;
     };
@@ -448,10 +443,7 @@ mod tests {
             command_of(&rows, "Laptop").unwrap(),
             "nirubar --menu display laptop"
         );
-        assert_eq!(
-            command_of(&rows, "Extend").unwrap(),
-            "niructl display auto"
-        );
+        assert_eq!(command_of(&rows, "Extend").unwrap(), "niructl display auto");
         assert_eq!(
             command_of(&rows, "desk").unwrap(),
             "niructl display apply desk"
@@ -464,7 +456,9 @@ mod tests {
         let mut desk = s.clone();
         desk.outputs[0].internal = false;
         let l = labels(&super::rows(Some(&desk)));
-        assert!(!l.iter().any(|x| x.contains("Laptop") || x.contains("External")));
+        assert!(!l
+            .iter()
+            .any(|x| x.contains("Laptop") || x.contains("External")));
         assert!(l.iter().any(|x| x.contains("Mirror")));
     }
 }

@@ -124,9 +124,14 @@ fn read() -> Option<Scan> {
         networks: Vec::new(),
     };
     if radio {
-        let saved = super::output("nmcli", &["-t", "-f", "NAME,TYPE", "con", "show"], 3, 64 * 1024)
-            .map(|t| parse_saved(&t))
-            .unwrap_or_default();
+        let saved = super::output(
+            "nmcli",
+            &["-t", "-f", "NAME,TYPE", "con", "show"],
+            3,
+            64 * 1024,
+        )
+        .map(|t| parse_saved(&t))
+        .unwrap_or_default();
         let list = super::output(
             "nmcli",
             &[
@@ -183,6 +188,7 @@ pub fn rows(scan: Option<&Scan>) -> Vec<Action> {
         "nmcli",
         &["radio", "wifi", if scan.radio { "off" } else { "on" }],
     )];
+    let mut nets = Vec::new();
     for n in scan.networks.iter().take(8) {
         let name: String = n.ssid.chars().take(30).collect();
         let lock = match (n.secured, nf::usable(nf::LOCK)) {
@@ -191,7 +197,7 @@ pub fn rows(scan: Option<&Scan>) -> Vec<Action> {
             _ => String::new(),
         };
         let text = pick(signal_icon(n.signal), n.current, &format!("{name}{lock}"));
-        rows.push(if n.current {
+        nets.push(if n.current {
             stay(text, "wifi-down", "nmcli", &["con", "down", "id", &n.ssid])
         } else if n.known {
             stay(text, "wifi-connect", "nmcli", &["con", "up", "id", &n.ssid])
@@ -208,6 +214,7 @@ pub fn rows(scan: Option<&Scan>) -> Vec<Action> {
             ui(text, "wifi-selector", "nirulauncher", &["--wifi"])
         });
     }
+    super::section(&mut rows, "Networks nearby", nets);
     if scan.radio && scan.networks.is_empty() {
         rows.push(run(
             label(nf::REFRESH, "Scan for networks"),
@@ -228,7 +235,10 @@ mod tests {
 
     #[test]
     fn terse_fields_unescape_colons() {
-        assert_eq!(fields("*:Home\\:Net:78:WPA2"), ["*", "Home:Net", "78", "WPA2"]);
+        assert_eq!(
+            fields("*:Home\\:Net:78:WPA2"),
+            ["*", "Home:Net", "78", "WPA2"]
+        );
         assert_eq!(fields("a\\\\b:c"), ["a\\b", "c"]);
     }
 

@@ -35,7 +35,7 @@ pub fn parse_du(text: &str, home: &Path) -> Vec<Folder> {
             })
         })
         .collect();
-    folders.sort_by(|a, b| b.bytes.cmp(&a.bytes));
+    folders.sort_by_key(|f| std::cmp::Reverse(f.bytes));
     folders
 }
 
@@ -155,6 +155,7 @@ pub fn rows(
     } else {
         "xdg-open"
     };
+    let mut biggest = Vec::new();
     for f in folders.unwrap_or_default().iter().take(6) {
         let name = f
             .path
@@ -162,16 +163,14 @@ pub fn rows(
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
         let path = f.path.to_string_lossy().into_owned();
-        rows.push(super::ui(
-            label(
-                nf::FOLDER,
-                &format!("{name}  {}", super::size(f.bytes)),
-            ),
+        biggest.push(super::ui(
+            label(nf::FOLDER, &format!("{name}  {}", super::size(f.bytes))),
             "disk-folder",
             opener,
             &[&path],
         ));
     }
+    super::section(&mut rows, "Biggest folders in your home", biggest);
     rows
 }
 
@@ -185,10 +184,18 @@ mod tests {
     #[test]
     fn du_lines_are_folders_biggest_first() {
         let f = parse_du(DU, Path::new("/home/u"));
-        let names: Vec<_> = f.iter().map(|f| f.path.to_string_lossy().into_owned()).collect();
+        let names: Vec<_> = f
+            .iter()
+            .map(|f| f.path.to_string_lossy().into_owned())
+            .collect();
         assert_eq!(
             names,
-            ["/home/u/Music", "/home/u/.cache", "/home/u/Notes", "/home/u/.config"]
+            [
+                "/home/u/Music",
+                "/home/u/.cache",
+                "/home/u/Notes",
+                "/home/u/.config"
+            ]
         );
         assert_eq!(f[0].bytes, 12_300_000_000);
         assert!(parse_du("garbage\n", Path::new("/home/u")).is_empty());

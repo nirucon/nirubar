@@ -1430,7 +1430,10 @@ impl Module for Display {
         if !command_present("niructl") {
             return Vec::new();
         }
-        crate::menus::display::rows(self.layouts.get().as_ref())
+        crate::menus::finish(
+            crate::menus::display::rows(self.layouts.get().as_ref()),
+            "displays",
+        )
     }
     fn controlled(&mut self) {
         self.layouts.kick();
@@ -1568,10 +1571,11 @@ impl Module for Tailscale {
         Some(("Tailscale".into(), lines))
     }
     fn actions(&mut self) -> Vec<Action> {
-        crate::menus::tailscale::rows(
+        let rows = crate::menus::tailscale::rows(
             self.menu.get().as_ref(),
             crate::menus::present("tailscale"),
-        )
+        );
+        crate::menus::finish(rows, "tailscale")
     }
     fn controlled(&mut self) {
         self.menu.kick();
@@ -1888,7 +1892,7 @@ impl Module for Wifi {
         self.sample.kick();
     }
     fn actions(&mut self) -> Vec<Action> {
-        crate::menus::wifi::rows(self.scan.get().as_ref())
+        crate::menus::finish(crate::menus::wifi::rows(self.scan.get().as_ref()), "wifi")
     }
     fn controlled(&mut self) {
         self.scan.kick();
@@ -2107,7 +2111,7 @@ impl Module for PowerProfile {
             "niructl",
             &["powerprofile", "auto"],
         ));
-        rows
+        crate::menus::finish(rows, "power")
     }
     fn controlled(&mut self) {
         self.monitor.kick();
@@ -2191,13 +2195,14 @@ impl Module for Bluetooth {
             ],
         )];
         if snap.powered {
+            let mut devices = Vec::new();
             for d in snap.devices.iter().take(8) {
                 let (verb, cmd) = if d.connected {
                     ("Disconnect", "disconnect")
                 } else {
                     ("Connect", "connect")
                 };
-                rows.push(Action::toggle(
+                devices.push(Action::toggle(
                     crate::menus::pick(
                         crate::nf::BLUETOOTH_CONNECTED,
                         d.connected,
@@ -2208,6 +2213,7 @@ impl Module for Bluetooth {
                     &["bluetooth", cmd, &d.mac],
                 ));
             }
+            crate::menus::section(&mut rows, "Devices", devices);
             rows.push(Action::ui(
                 crate::menus::label(crate::nf::BLUETOOTH_SEARCHING, "Pair a new device…"),
                 "bluetooth-pair",
@@ -2215,7 +2221,7 @@ impl Module for Bluetooth {
                 &["--bluetooth-pair"],
             ));
         }
-        rows
+        crate::menus::finish(rows, "bluetooth")
     }
 }
 
@@ -2530,7 +2536,7 @@ impl Module for Remote {
     }
     fn actions(&mut self) -> Vec<Action> {
         self.reread();
-        remote_actions(&self.sessions)
+        crate::menus::finish(remote_actions(&self.sessions), "remote")
     }
     fn controls(&self) -> Option<Control> {
         Some(Control::ui(
@@ -2682,7 +2688,10 @@ impl Module for Recording {
         }
         let (running, paused, recover, last) = crate::recording::menu_state();
         let fm = command_present("nirufm").then_some("nirufm");
-        crate::menus::extra::recording(running, paused, recover, last.as_deref(), fm)
+        crate::menus::finish(
+            crate::menus::extra::recording(running, paused, recover, last.as_deref(), fm),
+            "clip",
+        )
     }
 }
 
@@ -2757,11 +2766,15 @@ impl Module for Microphone {
             &["audio", "mic-mute", if muted { "off" } else { "on" }],
         )];
         rows.extend(crate::menus::extra::mic_levels(percent, muted));
-        rows.extend(device_rows(&self.sources.get(), "source"));
         if command_present("niructl") {
             rows.extend(crate::menus::extra::mic_test());
         }
-        rows
+        crate::menus::section(
+            &mut rows,
+            "Input devices",
+            device_rows(&self.sources.get(), "source"),
+        );
+        crate::menus::finish(rows, "microphone")
     }
     fn controlled(&mut self) {
         self.sources.kick();
@@ -2989,7 +3002,11 @@ impl Module for Volume {
                 rows.push(a);
             }
         }
-        rows.extend(device_rows(&self.outputs.get(), "output"));
+        crate::menus::section(
+            &mut rows,
+            "Output devices",
+            device_rows(&self.outputs.get(), "output"),
+        );
         if command_present("pavucontrol") {
             rows.push(Action::ui(
                 crate::menus::label(crate::nf::MIXER, "Mixer…"),
@@ -2998,7 +3015,7 @@ impl Module for Volume {
                 &[],
             ));
         }
-        rows
+        crate::menus::finish(rows, "sound")
     }
     fn controlled(&mut self) {
         self.outputs.kick();
@@ -3190,7 +3207,10 @@ impl Module for Media {
                 "play-pause",
             ),
             row(&crate::menus::label(crate::nf::NEXT, "Next"), "next"),
-            row(&crate::menus::label(crate::nf::PREV, "Previous"), "previous"),
+            row(
+                &crate::menus::label(crate::nf::PREV, "Previous"),
+                "previous",
+            ),
         ]
     }
 }
@@ -3380,7 +3400,11 @@ impl Module for Disk {
         if confirming {
             let _ = crate::menus::set_memo(disk::MEMO, "");
         }
-        let clean = if can_clean { self.probes.clean.get() } else { None };
+        let clean = if can_clean {
+            self.probes.clean.get()
+        } else {
+            None
+        };
         disk::rows(
             self.probes.folders.get().as_deref(),
             clean.as_deref(),
@@ -3455,12 +3479,6 @@ impl Module for Drives {
             )),
             _ => None,
         }
-    }
-    fn controls(&self) -> Option<Control> {
-        Some(Control::ui(
-            "drives-open",
-            self_command(&["--drives", "open"]),
-        ))
     }
     fn actions(&mut self) -> Vec<Action> {
         crate::menus::extra::drives(&self.monitor.volumes())
@@ -3678,7 +3696,13 @@ impl Module for Headset {
         if !command_present("niructl") {
             return Vec::new();
         }
-        device_rows(&self.outputs.get(), "output")
+        let mut rows = Vec::new();
+        crate::menus::section(
+            &mut rows,
+            "Play sound on",
+            device_rows(&self.outputs.get(), "output"),
+        );
+        crate::menus::finish(rows, "bluetooth")
     }
     fn controlled(&mut self) {
         self.outputs.kick();
@@ -3755,10 +3779,16 @@ impl Module for Restart {
         if self.monitor.entries().is_empty() || !command_present("nirux") {
             return Vec::new();
         }
-        let mut rows = vec![Action::from_control(
+        // The panel's own action (a left click runs it too), so the bar
+        // adds no second row for it.
+        let mut restart = Action::from_control(
             crate::menus::label(crate::nf::RESTART_NEEDED, "Restart them now"),
             self.controls(),
-        )];
+        );
+        if let Some(c) = restart.control.as_mut() {
+            c.key = crate::menu::MORE_KEY.into();
+        }
+        let mut rows = vec![restart];
         rows.extend(crate::menus::extra::whats_new_row(&self.terminal));
         rows
     }
@@ -4365,9 +4395,8 @@ pub struct Dnd {
 /// The whole Do Not Disturb state (meeting, hold, until when), for the
 /// panel: the socket first, then `niructl dnd status`.
 fn dnd_words() -> Option<crate::menus::dnd::Dnd> {
-    let words = read_dnd_reply(&nirunotify_socket()).or_else(|| {
-        crate::menus::output("niructl", &["dnd", "status"], 1, 64)
-    })?;
+    let words = read_dnd_reply(&nirunotify_socket())
+        .or_else(|| crate::menus::output("niructl", &["dnd", "status"], 1, 64))?;
     crate::menus::dnd::parse(&words)
 }
 
@@ -5112,6 +5141,7 @@ mod tests {
             icons: status::Icons::plain(),
             use_icons: false,
             sample,
+            scan: crate::menus::wifi::scanner(),
         };
         for _ in 0..100 {
             assert_eq!(wifi.render(), "wifi");

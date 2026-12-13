@@ -25,7 +25,8 @@ pub fn main(args: &[String]) -> i32 {
         }
         (Some("copy"), [text]) => copy(text),
         (Some("copy-dictation"), []) => {
-            let text = std::fs::read_to_string(super::extra::dictation_history()).unwrap_or_default();
+            let text =
+                std::fs::read_to_string(super::extra::dictation_history()).unwrap_or_default();
             match super::extra::last_dictation(&text) {
                 Some(last) => copy(&last),
                 None => fail("no dictation yet"),
@@ -113,7 +114,10 @@ fn mic_test() -> i32 {
         20,
         16 * 1024,
     ) else {
-        notify("Microphone test failed", "niructl audio mic-test did not finish");
+        notify(
+            "Microphone test failed",
+            "niructl audio mic-test did not finish",
+        );
         return 1;
     };
     let Some(test) = parse_mic_test(&out) else {

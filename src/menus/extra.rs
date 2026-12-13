@@ -97,11 +97,7 @@ pub fn recording(
 
 /// NIRUDICTATE: stop or cancel while listening, start when idle, the last
 /// text and the history.
-pub fn dictation(
-    view: crate::dictation::View,
-    has_history: bool,
-    installed: bool,
-) -> Vec<Action> {
+pub fn dictation(view: crate::dictation::View, has_history: bool, installed: bool) -> Vec<Action> {
     use crate::dictation::View;
     if !installed {
         return Vec::new();
@@ -328,6 +324,7 @@ pub fn whats_new_row(terminal: &[String]) -> Option<Action> {
 /// `enabled=yes|no` from `/etc/nirux/autoupdate.conf` (yes when unset).
 pub fn parse_nightly(text: &str) -> bool {
     text.lines()
+        .rev()
         .filter_map(|line| line.split_once('='))
         .filter(|(key, _)| key.trim() == "enabled")
         .map(|(_, value)| {
@@ -337,7 +334,7 @@ pub fn parse_nightly(text: &str) -> bool {
                 "no" | "false" | "0" | "off"
             )
         })
-        .last()
+        .next()
         .unwrap_or(true)
 }
 
@@ -389,7 +386,9 @@ mod tests {
             command_of(&rows, "75%").unwrap(),
             "niructl audio mic-level set 75"
         );
-        assert!(!labels(&mic_levels(50, true)).iter().any(|l| l.starts_with('●')));
+        assert!(!labels(&mic_levels(50, true))
+            .iter()
+            .any(|l| l.starts_with('●')));
         self_path();
         assert_eq!(
             command_of(&[mic_test().unwrap()], "Test").unwrap(),
@@ -423,10 +422,21 @@ mod tests {
         let rec = dictation(View::Recording, true, true);
         assert_eq!(
             labels(&rec),
-            ["Stop and insert the text", "Cancel", "Copy the last text", "History…"]
+            [
+                "Stop and insert the text",
+                "Cancel",
+                "Copy the last text",
+                "History…"
+            ]
         );
-        assert_eq!(command_of(&rec, "History").unwrap(), "nirudictate settings history");
-        assert_eq!(labels(&dictation(View::Hidden, false, true)), ["Start dictating"]);
+        assert_eq!(
+            command_of(&rec, "History").unwrap(),
+            "nirudictate settings history"
+        );
+        assert_eq!(
+            labels(&dictation(View::Hidden, false, true)),
+            ["Start dictating"]
+        );
         assert!(dictation(View::Hidden, true, false).is_empty());
         let history = "{\"time\":1,\"text\":\"first\"}\n{\"time\":2,\"text\":\"second one\"}\n{\"time\":3,\"text\":\"  \"}\n";
         assert_eq!(last_dictation(history).as_deref(), Some("second one"));
@@ -439,7 +449,12 @@ mod tests {
         let idle = clock(&crate::timer::Run::Idle, true);
         assert_eq!(
             labels(&idle),
-            ["Add a note or reminder…", "Timer 5 min", "Timer 10 min", "Timer 25 min"]
+            [
+                "Add a note or reminder…",
+                "Timer 5 min",
+                "Timer 10 min",
+                "Timer 25 min"
+            ]
         );
         assert_eq!(
             command_of(&idle, "10 min").unwrap(),
@@ -447,7 +462,10 @@ mod tests {
         );
         let running = clock(&crate::timer::Run::Running { end: 0 }, false);
         assert_eq!(labels(&running), ["Stop the timer"]);
-        assert_eq!(command_of(&running, "Stop").unwrap(), "nirubar --timer reset");
+        assert_eq!(
+            command_of(&running, "Stop").unwrap(),
+            "nirubar --timer reset"
+        );
     }
 
     #[test]
@@ -469,14 +487,31 @@ mod tests {
 
     #[test]
     fn nirux_update_rows() {
-        let term = Some(("kitty".to_string(), vec!["nirux".to_string(), "update".to_string()]));
-        let night = Some(("kitty".to_string(), vec!["nirux".to_string(), "autoupdate".to_string(), "enable".to_string()]));
+        let term = Some((
+            "kitty".to_string(),
+            vec!["nirux".to_string(), "update".to_string()],
+        ));
+        let night = Some((
+            "kitty".to_string(),
+            vec![
+                "nirux".to_string(),
+                "autoupdate".to_string(),
+                "enable".to_string(),
+            ],
+        ));
         let all = nirux_update(term.clone(), true, Some(false), night.clone());
         assert_eq!(
             labels(&all),
-            ["Update now", "Update tonight (turn on the nightly update)", "Update and shut down"]
+            [
+                "Update now",
+                "Update tonight (turn on the nightly update)",
+                "Update and shut down"
+            ]
         );
-        assert_eq!(command_of(&all, "shut down").unwrap(), "niructl update-shutdown");
+        assert_eq!(
+            command_of(&all, "shut down").unwrap(),
+            "niructl update-shutdown"
+        );
         let on = nirux_update(term, false, Some(true), night);
         assert_eq!(labels(&on), ["Update now"]);
         assert!(nirux_update(None, false, None, None).is_empty());

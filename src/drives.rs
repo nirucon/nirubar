@@ -408,7 +408,9 @@ fn eject(device: Option<&str>) -> i32 {
             // The whole drive the named filesystem is on.
             Some(_) => {
                 let drive = chosen(v.clone(), device).first().map(|x| x.drive.clone());
-                v.into_iter().filter(|x| Some(&x.drive) == drive.as_ref()).collect()
+                v.into_iter()
+                    .filter(|x| Some(&x.drive) == drive.as_ref())
+                    .collect()
             }
             None => v,
         },

@@ -39,7 +39,12 @@ fn first_ip(value: &Value) -> String {
     value
         .get("TailscaleIPs")
         .and_then(Value::as_array)
-        .and_then(|ips| ips.iter().filter_map(Value::as_str).find(|ip| !ip.contains(':')).or_else(|| ips.first().and_then(Value::as_str)))
+        .and_then(|ips| {
+            ips.iter()
+                .filter_map(Value::as_str)
+                .find(|ip| !ip.contains(':'))
+                .or_else(|| ips.first().and_then(Value::as_str))
+        })
         .unwrap_or("")
         .to_string()
 }
@@ -182,9 +187,10 @@ pub fn rows(status: Option<&Status>, cli: bool) -> Vec<Action> {
         });
     }
     let exits: Vec<&Peer> = status.peers.iter().filter(|p| p.offers_exit).collect();
+    let mut exit_rows = Vec::new();
     if cli && status.running() && !exits.is_empty() {
         let none = !exits.iter().any(|p| p.is_exit);
-        rows.push(stay(
+        exit_rows.push(stay(
             pick(nf::VPN_OFF, none, "No exit node"),
             "tailscale-exit",
             "tailscale",
@@ -197,7 +203,7 @@ pub fn rows(status: Option<&Status>, cli: bool) -> Vec<Action> {
                 p.host,
                 if p.online { "" } else { " (offline)" }
             );
-            rows.push(stay(
+            exit_rows.push(stay(
                 pick(nf::VPN, p.is_exit, &text),
                 "tailscale-exit",
                 "tailscale",
@@ -205,6 +211,7 @@ pub fn rows(status: Option<&Status>, cli: bool) -> Vec<Action> {
             ));
         }
     }
+    super::section(&mut rows, "Exit node", exit_rows);
     if !status.self_address.is_empty() {
         if let Some(row) = own(
             label(
@@ -257,7 +264,9 @@ mod tests {
         assert_eq!(l[0], "connected · 2 of 3 peers online");
         assert_eq!(l[1], "this machine: 100.117.102.84");
         assert_eq!(l[2], "exit node: othala");
-        assert!(l.iter().any(|x| x.contains("void") && x.contains("seen 2 h ago")));
+        assert!(l
+            .iter()
+            .any(|x| x.contains("void") && x.contains("seen 2 h ago")));
         assert!(parse(b"not json").is_none());
     }
 
