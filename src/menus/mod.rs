@@ -260,14 +260,6 @@ impl<T: Clone + Send + 'static> OnDemand<T> {
             st.0 = t.checked_sub(self.fresh + Duration::from_secs(1));
         }
     }
-
-    /// A value for tests, without running the probe.
-    #[cfg(test)]
-    pub(crate) fn with(value: Option<T>) -> Self {
-        let this = Self::new(Duration::from_secs(3600), Duration::ZERO, || None);
-        *this.state.0.lock().unwrap() = (Some(Instant::now()), value, false);
-        this
-    }
 }
 
 /// The output of a bounded command, when it succeeded.
@@ -302,14 +294,6 @@ pub(crate) mod testing {
     pub fn labels(rows: &[Action]) -> Vec<String> {
         rows.iter()
             .filter(|r| r.style == crate::popup::RowStyle::Normal)
-            .map(|r| r.label.clone())
-            .collect()
-    }
-
-    /// The section headers, in order.
-    pub fn headers(rows: &[Action]) -> Vec<String> {
-        rows.iter()
-            .filter(|r| r.style == crate::popup::RowStyle::Header)
             .map(|r| r.label.clone())
             .collect()
     }

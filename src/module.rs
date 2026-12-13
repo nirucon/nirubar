@@ -3859,7 +3859,7 @@ impl Module for NiruxUpdate {
         ]);
         if let Some(on) = crate::nirux_update::nightly() {
             lines.push(if on {
-                "or leave it to tonight's nightly update (03:00, locked)".into()
+                "or tonight's update does it (03:00, locked)".into()
             } else {
                 "the nightly update is off".into()
             });
@@ -4502,7 +4502,6 @@ impl Module for Dnd {
                 String::new(),
                 "left click: toggle".into(),
                 "middle click: the notification centre".into(),
-                "right click: open Quick Settings".into(),
             ],
         ))
     }
@@ -4511,10 +4510,29 @@ impl Module for Dnd {
             return Vec::new();
         }
         let (timed, program, lead) = crate::menus::dnd::backend();
-        crate::menus::dnd::rows(dnd_words().as_ref(), timed, program, lead)
+        let mut rows = crate::menus::dnd::rows(dnd_words().as_ref(), timed, program, lead);
+        // Quick Settings closes the panel. It carries the More key, so the
+        // bar adds no "Open settings…" row (that would be the toggle).
+        if command_present("nirulauncher") && !rows.is_empty() {
+            let mut quick = Action::from_control(
+                crate::menus::label(crate::nf::SETTINGS, "Quick Settings…"),
+                Some(Control::ui(
+                    crate::menu::MORE_KEY,
+                    Some(("nirulauncher".into(), vec!["--quick".into()])),
+                )),
+            );
+            quick.stay = false;
+            rows.push(crate::menu::separator());
+            rows.push(quick);
+        }
+        rows
     }
     fn controlled(&mut self) {
         self.sample.kick();
+    }
+    /// A left click toggles; a right click opens this panel.
+    fn panel_on_right(&self) -> bool {
+        true
     }
     fn controls(&self) -> Option<Control> {
         Some(Control::run(
@@ -4524,10 +4542,6 @@ impl Module for Dnd {
     }
     fn control(&mut self, input: Input) -> Option<Control> {
         match input {
-            Input::Right => Some(Control::ui(
-                "quick-settings",
-                Some(("nirulauncher".into(), vec!["--quick".into()])),
-            )),
             Input::Middle if command_present("nirunotify") => Some(notification_center()),
             _ => None,
         }
@@ -5117,6 +5131,11 @@ mod tests {
         std::fs::remove_file(socket).unwrap();
         assert_eq!(parse_dnd_status("dnd off\n"), Some(false));
         assert_eq!(parse_dnd_status("unexpected"), None);
+        // NIRUNOTIFY 0.15.24: meeting and hold are on, with or without an end.
+        assert_eq!(parse_dnd_status("dnd meeting\n"), Some(true));
+        assert_eq!(parse_dnd_status("dnd hold until 07:00\n"), Some(true));
+        assert_eq!(parse_dnd_status("dnd on until 23:30"), Some(true));
+        assert_eq!(parse_dnd_status("dnd off until 07:00"), Some(false));
     }
 
     #[test]

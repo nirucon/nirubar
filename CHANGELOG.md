@@ -60,7 +60,9 @@ Earlier releases are described in their release notes and commit messages.
 - Do Not Disturb: for 30 minutes, 1 hour, until tomorrow morning (07:00),
   until turned off, calls and reminders only, and off (NIRUNOTIFY's timed
   words; an older NIRUNOTIFY keeps on and off). The status line names
-  meeting, hold and "until HH:MM", and those states count as on.
+  meeting, hold and "until HH:MM", and those states count as on. A right
+  click on `dnd` now opens this panel (Quick Settings is its last row);
+  a left click still toggles.
 - Microphone: 25/50/75/100 % and "Test the microphone" (3 seconds recorded
   with `niructl audio mic-test`, played back, verdict in a notice).
 - Headset: play sound on the headset or the speakers. Drives: open (in
