@@ -1094,7 +1094,8 @@ fn scratchpad_module_lists_slots_and_toggles_them_through_niruwm() {
         thread::sleep(Duration::from_millis(20));
     };
     let g = c.get_geometry(panel).unwrap().reply().unwrap();
-    assert_eq!(g.width, 340, "{g:?}");
+    // At least 340 px; a wider font's longest row may widen it.
+    assert!(g.width >= 340, "{g:?}");
     // The first action row starts one title line below the top.
     let line = (15.0f32 * 1.5).ceil() as i16;
     let row_y = g.y + 10 + line + line / 2;
