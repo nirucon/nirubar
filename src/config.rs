@@ -2067,10 +2067,23 @@ action = "terminal"
         assert!(!c.bar.history.enabled);
         assert_eq!(c.bar.history.keep_hours, 6);
         assert!(Config::from_text("[bar.contextual]\nheadsets = true\n").is_err());
-        // The example documents the defaults.
-        let example = Config::from_text(include_str!("../config.example.toml")).unwrap();
+        // The example documents the defaults, commented out (an older
+        // NIRUWM refuses these keys in the shared file).
+        let text = include_str!("../config.example.toml");
+        let mut lines = text.lines();
+        let quiet = lines
+            .find(|l| l.starts_with("# quiet_hide = ["))
+            .expect("quiet_hide in the example");
+        let mut snippet = format!("[bar]\n{}\n", &quiet[2..]);
+        let mut lines = text.lines().skip_while(|l| *l != "# [bar.contextual]");
+        for l in lines.by_ref().take_while(|l| !l.is_empty()) {
+            snippet.push_str(&l[2..]);
+            snippet.push('\n');
+        }
+        let example = Config::from_text(&snippet).unwrap();
         assert_eq!(example.bar.quiet_hide, default_quiet_hide());
         assert_eq!(example.bar.contextual, Contextual::default());
+        assert!(text.contains("# [bar.history]\n# enabled = true\n# keep_hours = 24\n"));
     }
 
     #[test]

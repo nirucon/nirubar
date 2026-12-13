@@ -261,8 +261,9 @@ presenting_hide = ["media", "notifications", "agent", "share", "tailscale", "upd
 # mode's `bar`). A "quiet" mode (focus) hides these modules; "tray" and
 # "title" may be listed too. A "strict" mode (Strict focus) shows only the
 # clock, whatever this says: click it, or press Super+Shift+Escape, to end it.
-# Set [] to keep every module in a quiet mode.
-quiet_hide = ["media", "weather", "sun", "updates", "niruxupdate", "restart", "nirusec", "notifications", "tasks", "agent", "share", "pulse", "uptime", "tray"]
+# Set [] to keep every module in a quiet mode. Needs NIRUWM 0.47 or later
+# (an older NIRUWM refuses the shared file with it), so it starts commented.
+# quiet_hide = ["media", "weather", "sun", "updates", "niruxupdate", "restart", "nirusec", "notifications", "tasks", "agent", "share", "pulse", "uptime", "tray"]
 # Missing input/provider stays visible even with "muted" visibility.
 microphone_visibility = "always" # "always" or "muted"
 # The mode icon: "always" (default) also shows it while the mode is normal,
@@ -338,20 +339,23 @@ tray = true
 # Modules that appear only while they are relevant, and leave a moment after
 # (no flicker, the other modules keep their places). Set one to false to
 # show it all the time, with an idle icon when it has nothing to say.
-[bar.contextual]
-headset = true     # while a Bluetooth device reports its battery
-drives = true      # while a USB stick or SD card is plugged in
-recording = true   # while NIRUCLIP records (or needs attention)
-dictation = true   # while NIRUDICTATE listens or transcribes
-media = true       # while something plays (and 20 s after a pause)
+# These tables need NIRUWM 0.47 or later (an older NIRUWM refuses them in
+# the shared file); without them every module here is contextual and the
+# history is on.
+# [bar.contextual]
+# headset = true     # while a Bluetooth device reports its battery
+# drives = true      # while a USB stick or SD card is plugged in
+# recording = true   # while NIRUCLIP records (or needs attention)
+# dictation = true   # while NIRUDICTATE listens or transcribes
+# media = true       # while something plays (and 20 s after a pause)
 
 # The graphs in the panels (CPU and temperature in pulse, memory and swap,
 # network in network, charge in battery): one sample a minute from /proc and
 # /sys, kept in memory and in ~/.local/state/nirubar/history (written every
 # 15 minutes and at exit). The panels offer 1 h, 6 h and 24 h.
-[bar.history]
-enabled = true
-keep_hours = 24
+# [bar.history]
+# enabled = true
+# keep_hours = 24
 
 # ── Key bindings ────────────────────────────────────────────────────────────
 # Mouse: hold Super and drag with button 1 to move a window (a tiled window
