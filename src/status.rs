@@ -1831,6 +1831,13 @@ fn display_outputs_from(text: &str) -> Vec<DisplayOutput> {
 
 /// Connected outputs, from RandR events (`crate::displays`).
 pub fn display_outputs() -> Option<Vec<DisplayOutput>> {
+    // Tests and screenshots: `xrandr --current` text from a file
+    // (`NIRUBAR_DISPLAYS_FIXTURE`), for an X server with one output.
+    if let Some(path) = std::env::var_os("NIRUBAR_DISPLAYS_FIXTURE") {
+        return std::fs::read_to_string(path)
+            .ok()
+            .map(|text| display_outputs_from(&text));
+    }
     crate::displays::outputs()
 }
 
