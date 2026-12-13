@@ -54,11 +54,6 @@ impl Slider {
         (self.value as i32 + delta).clamp(0, 100) as u32
     }
 
-    /// The command that applies `value`, or None without the tool.
-    pub fn command(&self, value: u32) -> Option<(String, Vec<String>)> {
-        command(&self.kind, value)
-    }
-
     /// Coalescing key for the helper pool: one command per slider at a time.
     pub fn key(&self) -> String {
         match &self.kind {
@@ -115,11 +110,6 @@ impl Track {
     pub fn x_of(&self, value: u32) -> i16 {
         let w = i32::from(self.width.max(0));
         (i32::from(self.x) + (w * value.min(100) as i32 + 50) / 100) as i16
-    }
-
-    /// True when x is on the track or close enough to grab it.
-    pub fn grabs(&self, x: i16, slack: i16) -> bool {
-        x >= self.x - slack && x <= self.x + self.width + slack
     }
 }
 
@@ -179,6 +169,21 @@ impl Debounce {
         }
     }
 
+    /// A value that could not go out (the last command still ran): it
+    /// waits for the next turn.
+    pub fn requeue(&mut self, value: u32, now: Instant) {
+        self.pending = Some(value);
+        self.sent = None;
+        self.sent_at = Some(now);
+    }
+
+    /// True when a value went out within `within` of `now`: the source may
+    /// not show it yet.
+    pub fn recently(&self, now: Instant, within: Duration) -> bool {
+        self.sent_at
+            .is_some_and(|t| now.saturating_duration_since(t) < within)
+    }
+
     /// When the waiting value becomes due.
     pub fn deadline(&self) -> Option<Instant> {
         self.pending?;
@@ -202,7 +207,6 @@ mod tests {
         for v in 0..=100 {
             assert_eq!(t.value_at(t.x_of(v)), v, "{v}");
         }
-        assert!(t.grabs(35, 6) && !t.grabs(30, 6) && t.grabs(245, 6));
         let row = track(50, 340, 40, 9);
         assert_eq!(row.x, 50);
         assert_eq!(row.x + row.width, 340 - 14 - 40 - 9);
@@ -266,5 +270,13 @@ mod tests {
         assert_eq!(d.set(25, t1 + Duration::from_millis(5)), None);
         assert_eq!(d.due(t1 + Duration::from_millis(6), true), Some(25));
         assert_eq!(d.due(t1 + Duration::from_secs(1), true), None);
+        assert!(d.recently(t1 + Duration::from_millis(100), SEND_EVERY));
+        assert!(!d.recently(t1 + Duration::from_secs(5), SEND_EVERY));
+        // A value that could not go out comes back one turn later.
+        let t2 = t1 + Duration::from_secs(9);
+        d.requeue(30, t2);
+        assert_eq!(d.deadline(), Some(t2 + SEND_EVERY));
+        assert_eq!(d.due(t2, false), None);
+        assert_eq!(d.due(t2 + SEND_EVERY, false), Some(30));
     }
 }

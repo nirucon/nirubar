@@ -89,6 +89,102 @@ impl Decor {
     }
 }
 
+/// A row the bar adds between a panel's status lines and its actions: a
+/// slider, a live meter, a history graph, the graphs' range choice, or a
+/// line of text that belongs with them.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Widget {
+    Slider(crate::slider::Slider),
+    /// A live level, 0..=1 (the microphone's input), repainted while open.
+    Meter {
+        icon: String,
+        label: String,
+        level: f32,
+    },
+    Graph(crate::graph::Graph),
+    /// The range choice of the panel's graphs: 1 h, 6 h, 24 h.
+    Ranges,
+    /// A line of dimmed text in the widget area (network totals).
+    Note(String),
+}
+
+impl Widget {
+    /// Height in rows of `lh` pixels, as pixels.
+    fn height(&self, lh: i16) -> i16 {
+        match self {
+            Widget::Graph(_) => lh * 4 + lh / 2,
+            _ => lh,
+        }
+    }
+
+    fn live(&self) -> bool {
+        matches!(self, Widget::Meter { .. })
+    }
+}
+
+/// Where the rows of a panel are, in panel pixels (top, height).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Layout {
+    pub widgets: Vec<(i16, i16)>,
+    pub actions: Vec<(i16, i16)>,
+    /// The footer's baseline.
+    pub footer: i16,
+    pub height: u16,
+}
+
+/// Lay a panel out: the title, the status lines, the widgets (after half a
+/// row), the actions (after a gap), the footer.
+pub fn layout(
+    lh: i16,
+    info_rows: usize,
+    widgets: &[Widget],
+    actions: &[ActionRow],
+    extend: bool,
+) -> Layout {
+    let mut y = 10 + lh + lh * info_rows as i16;
+    let mut out = Layout::default();
+    if !widgets.is_empty() {
+        if info_rows > 0 {
+            y += lh / 2;
+        }
+        for w in widgets {
+            let h = w.height(lh);
+            out.widgets.push((y, h));
+            y += h;
+        }
+    }
+    if !actions.is_empty() {
+        if !widgets.is_empty() {
+            y += lh / 2;
+        } else if info_rows > 0 {
+            y += lh;
+        }
+        for a in actions {
+            let h = if a.separator { lh / 2 } else { lh };
+            out.actions.push((y, h));
+            y += h;
+        }
+    }
+    out.footer = y + lh;
+    y += lh;
+    if extend {
+        y += lh;
+    }
+    out.height = (y + 4).max(1) as u16;
+    out
+}
+
+/// The colours of an open panel.
+#[derive(Clone, Copy, Debug)]
+struct Colours {
+    bg: u32,
+    fg: u32,
+    muted: u32,
+    border: u32,
+    accent: u32,
+    alert: u32,
+}
+
 /// An open panel.
 pub struct Popup {
     win: Window,
@@ -110,8 +206,9 @@ pub struct Popup {
     lines: Vec<String>,
     /// Action rows for a menu. Empty for informational and control panels.
     actions: Vec<ActionRow>,
-    /// Root y where the first action row starts.
-    action_top: i16,
+    /// Sliders, meters and graphs between the lines and the actions.
+    widgets: std::cell::RefCell<Vec<Widget>>,
+    rows: Layout,
     line_height: i16,
     font_size: f32,
     font_path: Option<String>,
@@ -122,10 +219,19 @@ pub struct Popup {
     advance: std::cell::Cell<i16>,
     /// The action row under the pointer or chosen with the arrow keys.
     hovered: std::cell::Cell<Option<usize>>,
-    /// The accent colour of the hover bar, and the background to erase it.
-    accent: u32,
-    background: u32,
+    /// The slider chosen with the arrow keys (a widget index).
+    focused: std::cell::Cell<Option<usize>>,
+    /// The slider the pointer is dragging.
+    dragging: std::cell::Cell<Option<usize>>,
+    /// The range the graphs show.
+    range: std::cell::Cell<crate::graph::Range>,
+    colours: Colours,
+    /// Kept between paints: live rows repaint many times a second.
+    renderer: std::cell::RefCell<Option<Renderer>>,
 }
+
+/// The left margin of panel text.
+const LEFT: i16 = 14;
 
 impl Popup {
     /// Draw a panel and return it.
@@ -150,23 +256,14 @@ impl Popup {
         controls: bool,
         timeout_seconds: u32,
         decor: &Decor,
+        widgets: Vec<Widget>,
     ) -> Result<Self> {
         let line_height = (font_size * 1.5).ceil() as u16;
+        let lh = i16::try_from(line_height).unwrap_or(i16::MAX);
         let width: u16 = 340;
-        // Information lines, then (after a gap) the actions, then the footer.
-        let gap = u16::from(!lines.is_empty() && !actions.is_empty());
-        let info_rows = if actions.is_empty() || !lines.is_empty() {
-            lines.len() as u16
-        } else {
-            0
-        };
-        let content_rows = info_rows + gap + actions.len() as u16;
-        let extend = if actions.is_empty() {
-            u16::from(controls)
-        } else {
-            0
-        };
-        let height = line_height * (content_rows + 2 + extend) + 14;
+        let extend = actions.is_empty() && controls;
+        let rows = layout(lh, lines.len(), &widgets, actions, extend);
+        let height = rows.height;
         // Root coordinates, clamped inside the bar's physical monitor.
         let max_x = i32::from(bar_x) + i32::from(bar_width) - i32::from(width);
         let x = (i32::from(bar_x) + i32::from(origin_x))
@@ -178,9 +275,6 @@ impl Popup {
         } else {
             (i32::from(bar_y) + i32::from(bar_height)).min(max_y.max(0))
         } as i16;
-        let action_top = y
-            .saturating_add(10)
-            .saturating_add(i16::try_from(line_height * (1 + info_rows + gap)).unwrap_or(i16::MAX));
         let previous_focus = c.get_input_focus()?.reply()?;
 
         let screen_width = c.setup().roots[0].width_in_pixels;
@@ -232,6 +326,7 @@ impl Popup {
                 .event_mask(
                     EventMask::EXPOSURE
                         | EventMask::BUTTON_PRESS
+                        | EventMask::BUTTON_RELEASE
                         | EventMask::KEY_PRESS
                         | EventMask::POINTER_MOTION
                         | EventMask::LEAVE_WINDOW,
@@ -271,6 +366,10 @@ impl Popup {
 
         // The panel must be above the catch window.
         c.configure_window(win, &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE))?;
+        let interactive = !actions.is_empty()
+            || widgets
+                .iter()
+                .any(|w| matches!(w, Widget::Slider(_) | Widget::Ranges));
         let popup = Self {
             win,
             catch,
@@ -279,13 +378,11 @@ impl Popup {
             opened: std::cell::Cell::new(Instant::now()),
             // A panel with things to choose waits at least 10 s, counted
             // from the last move or key in it.
-            timeout: Duration::from_secs(u64::from(
-                if actions.is_empty() || timeout_seconds == 0 {
-                    timeout_seconds
-                } else {
-                    timeout_seconds.max(10)
-                },
-            )),
+            timeout: Duration::from_secs(u64::from(if !interactive || timeout_seconds == 0 {
+                timeout_seconds
+            } else {
+                timeout_seconds.max(10)
+            })),
             x,
             y,
             width,
@@ -294,50 +391,105 @@ impl Popup {
             title: title.to_string(),
             lines: lines.to_vec(),
             actions: actions.to_vec(),
-            action_top,
-            line_height: i16::try_from(line_height).unwrap_or(i16::MAX),
+            widgets: std::cell::RefCell::new(widgets),
+            rows,
+            line_height: lh,
             font_size,
             font_path: font_path.map(str::to_string),
             previous_focus: (previous_focus.focus, previous_focus.revert_to),
             decor: decor.clone(),
             advance: std::cell::Cell::new(0),
             hovered: std::cell::Cell::new(None),
-            accent: Theme::pixel(&theme.focus).unwrap_or(0x88_88_88),
-            background: bg,
+            focused: std::cell::Cell::new(None),
+            dragging: std::cell::Cell::new(None),
+            range: std::cell::Cell::new(crate::graph::Range::default()),
+            colours: Colours {
+                bg,
+                fg: Theme::pixel(&theme.foreground)?,
+                muted: Theme::pixel(&theme.muted)?,
+                border: Theme::pixel(&theme.border)?,
+                accent: Theme::pixel(&theme.focus).unwrap_or(0x88_88_88),
+                alert: crate::alert_pixel(bg),
+            },
+            renderer: std::cell::RefCell::new(None),
         };
-        popup.paint(c, root, theme, font_size, font_path, title, lines)?;
+        popup.paint(c, root)?;
+        if crate::trace_hits_on() {
+            eprintln!("{}", popup.trace());
+        }
         Ok(popup)
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn paint(
+    /// Where the rows are, in root pixels, for the end-to-end tests:
+    /// `nirubar: panel x,y,w,h widgets kind@top+h[:track_x+track_w]...
+    /// actions top+h...`.
+    fn trace(&self) -> String {
+        let advance = self.advance.get().max(1);
+        let mut line = format!(
+            "nirubar: panel {},{},{},{} widgets",
+            self.x, self.y, self.width, self.height
+        );
+        for (i, w) in self.widgets.borrow().iter().enumerate() {
+            let (top, h) = self.rows.widgets[i];
+            let kind = match w {
+                Widget::Slider(_) => "slider",
+                Widget::Meter { .. } => "meter",
+                Widget::Graph(_) => "graph",
+                Widget::Ranges => "ranges",
+                Widget::Note(_) => "note",
+            };
+            line.push_str(&format!(" {kind}@{}+{h}", self.y + top));
+            if let Widget::Slider(s) = w {
+                let t = self.slider_track(s, advance);
+                line.push_str(&format!(":{}+{}", self.x + t.x, t.width));
+            }
+        }
+        line.push_str(" actions");
+        for (top, h) in &self.rows.actions {
+            line.push_str(&format!(" {}+{h}", self.y + top));
+        }
+        line
+    }
+
+    /// The panel's renderer, made on the first paint and kept.
+    fn with_renderer<R>(
         &self,
         c: &RustConnection,
         root: Window,
-        theme: &Theme,
-        font_size: f32,
-        font_path: Option<&str>,
-        title: &str,
-        lines: &[String],
-    ) -> Result<()> {
-        let bg = Theme::pixel(&theme.background)?;
-        let fg = Theme::pixel(&theme.foreground)?;
-        let muted = Theme::pixel(&theme.muted)?;
-        let line_height = (font_size * 1.5).ceil() as i16;
-        let mut renderer = Renderer::direct(
-            c,
-            root,
-            self.win,
-            font_path,
-            font_size,
-            self.width,
-            self.height,
-        )?;
+        f: impl FnOnce(&mut Renderer) -> Result<R>,
+    ) -> Result<R> {
+        let mut slot = self.renderer.borrow_mut();
+        if slot.is_none() {
+            *slot = Some(Renderer::direct(
+                c,
+                root,
+                self.win,
+                self.font_path.as_deref(),
+                self.font_size,
+                self.width,
+                self.height,
+            )?);
+        }
+        let renderer = slot.as_mut().ok_or("no panel renderer")?;
+        f(renderer)
+    }
+
+    fn paint(&self, c: &RustConnection, root: Window) -> Result<()> {
+        self.with_renderer(c, root, |renderer| self.paint_with(c, renderer))?;
+        c.flush()?;
+        Ok(())
+    }
+
+    fn paint_with(&self, c: &RustConnection, renderer: &mut Renderer) -> Result<()> {
+        let Colours { bg, fg, muted, .. } = self.colours;
+        let font_size = self.font_size;
+        let line_height = self.line_height;
+        let lines = &self.lines;
         // The panel's renderer places text by baseline, so each line gets a row.
         let row = |i: i16| -> i16 { 10 + line_height * (i + 1) };
         let advance = renderer.width("M").max(1);
         self.advance.set(advance);
-        renderer.line(c, self.gc, 14, row(0), &title.to_uppercase(), fg, bg)?;
+        renderer.line(c, self.gc, LEFT, row(0), &self.title.to_uppercase(), fg, bg)?;
         {
             // Lines with marks, bullets or links keep their cell columns.
             let plain = |i: usize| {
@@ -360,12 +512,12 @@ impl Popup {
                 }
                 let baseline = row(i as i16 + 1);
                 if plain(i) {
-                    draw_row(&mut renderer, c, self.gc, baseline, line, column, muted, bg)?;
+                    draw_row(renderer, c, self.gc, baseline, line, column, muted, bg)?;
                 } else {
-                    renderer.line(c, self.gc, 14, baseline, line, muted, bg)?;
+                    renderer.line(c, self.gc, LEFT, baseline, line, muted, bg)?;
                 }
             }
-            let cell_x = |col: usize| 14i16.saturating_add((col as i16).saturating_mul(advance));
+            let cell_x = |col: usize| LEFT.saturating_add((col as i16).saturating_mul(advance));
             let dot = ((font_size / 4.0).round() as u16).clamp(3, 6);
             for mark in &self.decor.marks {
                 let n = mark.colours.len() as i16;
@@ -406,42 +558,50 @@ impl Popup {
                     bullet.colour,
                 )?;
             }
-            if self.actions.is_empty() {
-                let footer = if self.controls {
-                    "Return: open controls    Esc: close"
-                } else if !self.decor.links.is_empty() {
-                    "Click: open in browser    Esc: close"
-                } else {
-                    "Informational panel    Esc: close"
-                };
-                renderer.line(
-                    c,
-                    self.gc,
-                    14,
-                    row(lines.len() as i16 + 1),
-                    footer,
-                    muted,
-                    bg,
-                )?;
-            }
+        }
+        let count = self.widgets.borrow().len();
+        for i in 0..count {
+            self.paint_widget_with(c, renderer, i)?;
         }
         if !self.actions.is_empty() {
-            let first = self.first_action_row(lines.len());
             // A leading icon gets a column as wide as the widest icon in the
             // menu, so a wide Font Awesome glyph never runs into its label.
             let column = icon_column(
-                self.actions.iter().map(|a| a.label.as_str()),
+                self.actions
+                    .iter()
+                    .filter(|a| !a.header)
+                    .map(|a| a.label.as_str()),
                 advance,
                 |ch| renderer.icon_advance(ch),
             );
             for (i, action) in self.actions.iter().enumerate() {
-                if action.separator || action.label.is_empty() {
+                let (top, h) = self.rows.actions[i];
+                if action.separator {
+                    let y = top + h / 2;
+                    renderer.fill(
+                        c,
+                        self.gc,
+                        Rectangle {
+                            x: LEFT,
+                            y,
+                            width: (self.width as i16 - 2 * LEFT).max(1) as u16,
+                            height: 1,
+                        },
+                        self.colours.border,
+                    )?;
+                    continue;
+                }
+                if action.label.is_empty() {
+                    continue;
+                }
+                let baseline = top + line_height;
+                if action.header {
+                    renderer.line(c, self.gc, LEFT, baseline, &action.label, muted, bg)?;
                     continue;
                 }
                 let colour = if action.enabled { fg } else { muted };
-                let baseline = row(first + i as i16);
                 draw_row(
-                    &mut renderer,
+                    renderer,
                     c,
                     self.gc,
                     baseline,
@@ -451,57 +611,386 @@ impl Popup {
                     bg,
                 )?;
             }
-            renderer.line(
-                c,
-                self.gc,
-                14,
-                row(first + self.actions.len() as i16),
-                "Click, or Up/Down and Return",
-                muted,
-                bg,
-            )?;
             if let Some(h) = self.hovered.get() {
-                self.bar(c, h, self.accent)?;
+                self.bar_at(c, self.rows.actions[h].0, self.colours.accent)?;
             }
         }
+        if let Some(f) = self.focused.get() {
+            if let Some((top, _)) = self.rows.widgets.get(f) {
+                self.bar_at(c, *top, self.colours.accent)?;
+            }
+        }
+        let footer = self.footer_text();
+        renderer.line(c, self.gc, LEFT, self.rows.footer, footer, muted, bg)?;
+        Ok(())
+    }
+
+    fn footer_text(&self) -> &'static str {
+        let widgets = self.widgets.borrow();
+        let sliders = widgets.iter().any(|w| matches!(w, Widget::Slider(_)));
+        let ranges = widgets.iter().any(|w| matches!(w, Widget::Ranges));
+        if !self.actions.is_empty() && sliders {
+            "Click, drag or scroll; ←/→ on a slider"
+        } else if !self.actions.is_empty() {
+            "Click, or Up/Down and Return"
+        } else if sliders {
+            "Drag or scroll; Up/Down, ←/→"
+        } else if ranges && self.controls {
+            "←/→: range    Return: open controls"
+        } else if ranges {
+            "←/→: 1 h, 6 h, 24 h    Esc: close"
+        } else if self.controls {
+            "Return: open controls    Esc: close"
+        } else if !self.decor.links.is_empty() {
+            "Click: open in browser    Esc: close"
+        } else {
+            "Informational panel    Esc: close"
+        }
+    }
+
+    /// Repaint retained content after an Expose without losing the panel.
+    pub fn repaint(&self, c: &RustConnection, root: Window, _theme: &Theme) -> Result<()> {
+        self.paint(c, root)
+    }
+
+    /// Paint one widget row again (a moved slider, a new level).
+    fn paint_widget(&self, c: &RustConnection, root: Window, i: usize) -> Result<()> {
+        self.with_renderer(c, root, |r| self.paint_widget_with(c, r, i))?;
         c.flush()?;
         Ok(())
     }
 
-    /// Repaint retained content after an Expose without losing the panel.
-    pub fn repaint(&self, c: &RustConnection, root: Window, theme: &Theme) -> Result<()> {
-        self.paint(
+    fn paint_widget_with(&self, c: &RustConnection, r: &mut Renderer, i: usize) -> Result<()> {
+        let Some(&(top, h)) = self.rows.widgets.get(i) else {
+            return Ok(());
+        };
+        let widgets = self.widgets.borrow();
+        let Some(widget) = widgets.get(i) else {
+            return Ok(());
+        };
+        let Colours {
+            bg,
+            fg,
+            muted,
+            border,
+            accent,
+            alert,
+        } = self.colours;
+        let lh = self.line_height;
+        let width = self.width as i16;
+        // Clear the row (not the focus bar at the far left).
+        r.fill(
             c,
-            root,
-            theme,
-            self.font_size,
-            self.font_path.as_deref(),
-            &self.title,
-            &self.lines,
-        )
-    }
-
-    /// The body row of the first action: after the information lines and a
-    /// gap row when there are both.
-    fn first_action_row(&self, lines: usize) -> i16 {
-        if lines == 0 {
-            1
-        } else {
-            lines as i16 + 2
+            self.gc,
+            Rectangle {
+                x: 10,
+                y: top,
+                width: (width - 10).max(1) as u16,
+                height: h.max(1) as u16,
+            },
+            bg,
+        )?;
+        let advance = r.width("M").max(1);
+        let baseline = top + lh;
+        // The vertical middle of a text row.
+        let mid = baseline - (self.font_size * 0.36).round() as i16;
+        let lead = |r: &mut Renderer, icon: &str, label: &str, colour: u32| -> Result<i16> {
+            let mut x = LEFT;
+            if let Some(ch) = icon.chars().next() {
+                let w = r.icon_advance(ch);
+                r.icon_in(c, self.gc, x, w, baseline, ch, colour, bg)?;
+                x += w + advance;
+            }
+            if !label.is_empty() {
+                r.line(c, self.gc, x, baseline, label, colour, bg)?;
+                x += r.width(label) + advance;
+            }
+            Ok(x)
+        };
+        match widget {
+            Widget::Slider(s) => {
+                let label_x = lead(r, &s.icon, &s.label, fg)?.max(self.slider_x(r, advance));
+                let pct = format!("{:>3}%", s.value);
+                let pct_w = r.width("100%");
+                let track = crate::slider::track(label_x, width, pct_w, advance);
+                let th = 4i16;
+                let ty = mid - th / 2;
+                let knob_x = track.x_of(s.value);
+                r.fill(
+                    c,
+                    self.gc,
+                    Rectangle {
+                        x: track.x,
+                        y: ty,
+                        width: track.width.max(1) as u16,
+                        height: th as u16,
+                    },
+                    border_or(border, muted, bg),
+                )?;
+                r.fill(
+                    c,
+                    self.gc,
+                    Rectangle {
+                        x: track.x,
+                        y: ty,
+                        width: (knob_x - track.x).max(0) as u16,
+                        height: th as u16,
+                    },
+                    accent,
+                )?;
+                let kw = 6i16;
+                let kh = (lh * 2 / 3).max(8);
+                r.fill(
+                    c,
+                    self.gc,
+                    Rectangle {
+                        x: knob_x - kw / 2,
+                        y: mid - kh / 2,
+                        width: kw as u16,
+                        height: kh as u16,
+                    },
+                    fg,
+                )?;
+                r.line(c, self.gc, width - LEFT - pct_w, baseline, &pct, fg, bg)?;
+            }
+            Widget::Meter { icon, label, level } => {
+                let x0 = lead(r, icon, label, fg)?.max(LEFT + 3 * advance);
+                let right = width - LEFT;
+                let segments = 24i16;
+                let span = (right - x0).max(segments * 2);
+                let lit = (level.clamp(0.0, 1.0) * f32::from(segments)).round() as i16;
+                let sh = (lh / 3).max(4);
+                for k in 0..segments {
+                    let sx = x0 + span * k / segments;
+                    let ex = x0 + span * (k + 1) / segments;
+                    let colour = if k >= lit {
+                        border_or(border, muted, bg)
+                    } else if k >= segments * 5 / 6 {
+                        alert
+                    } else {
+                        accent
+                    };
+                    r.fill(
+                        c,
+                        self.gc,
+                        Rectangle {
+                            x: sx,
+                            y: mid - sh / 2,
+                            width: (ex - sx - 2).max(1) as u16,
+                            height: sh as u16,
+                        },
+                        colour,
+                    )?;
+                }
+            }
+            Widget::Note(text) => {
+                draw_row(r, c, self.gc, baseline, text, advance, muted, bg)?;
+            }
+            Widget::Ranges => {
+                let current = self.range.get();
+                let mut x = LEFT;
+                for range in crate::graph::Range::ALL.iter() {
+                    let label = range.label();
+                    let w = r.width(label) + 2 * advance;
+                    let on = *range == current;
+                    if on {
+                        r.fill(
+                            c,
+                            self.gc,
+                            Rectangle {
+                                x,
+                                y: mid - lh / 3,
+                                width: w as u16,
+                                height: (lh * 2 / 3) as u16,
+                            },
+                            accent,
+                        )?;
+                    }
+                    let (colour, ground) = if on { (bg, accent) } else { (muted, bg) };
+                    r.line(c, self.gc, x + advance, baseline, label, colour, ground)?;
+                    x += w + advance;
+                }
+            }
+            Widget::Graph(g) => {
+                self.paint_graph(c, r, g, top, h)?;
+            }
         }
+        Ok(())
     }
 
-    /// The thin accent bar left of an action row (or the ground to erase it).
-    fn bar(&self, c: &RustConnection, index: usize, colour: u32) -> Result<()> {
+    fn paint_graph(
+        &self,
+        c: &RustConnection,
+        r: &mut Renderer,
+        g: &crate::graph::Graph,
+        top: i16,
+        h: i16,
+    ) -> Result<()> {
+        use crate::graph::{self as gr, Role, Shape};
+        let Colours {
+            bg,
+            fg,
+            muted,
+            border,
+            accent,
+            ..
+        } = self.colours;
+        let lh = self.line_height;
+        let width = self.width as i16;
+        let range = self.range.get();
+        let minutes = range.minutes();
+        let n = gr::buckets(range, g.fold);
+        let folded: Vec<Vec<Option<f32>>> = g
+            .series
+            .iter()
+            .map(|s| gr::fold(&s.minutes, minutes, n, g.fold))
+            .collect();
+        // Title and the numbers of the first series.
+        r.line(c, self.gc, LEFT, top + lh, &g.title, fg, bg)?;
+        let summary = match g
+            .series
+            .first()
+            .and_then(|s| gr::stats(&s.minutes, minutes))
+        {
+            Some((min, max, now)) if g.fold == gr::Fold::Average => format!(
+                "min {}  max {}  now {}",
+                gr::format(g.unit, min),
+                gr::format(g.unit, max),
+                gr::format(g.unit, now)
+            ),
+            Some(_) => {
+                let total = |i: usize| {
+                    folded
+                        .get(i)
+                        .map(|v| v.iter().flatten().sum::<f32>())
+                        .unwrap_or(0.0)
+                };
+                format!(
+                    "↓ {}  ↑ {}",
+                    gr::format(g.unit, total(0)),
+                    gr::format(g.unit, total(1))
+                )
+            }
+            None => "no samples yet".into(),
+        };
+        let sw = r.width(&summary);
+        r.line(c, self.gc, width - LEFT - sw, top + lh, &summary, muted, bg)?;
+        let plot_top = top + lh + lh / 3;
+        let plot_h = h - lh - lh / 3 - lh - lh / 6;
+        let plot_w = width - 2 * LEFT;
+        let max = gr::scale_max(g.fixed_max, &folded);
+        let grid = border_or(border, muted, bg);
+        // A dotted line at the top of the scale, a solid one at its foot.
+        let mut x = LEFT;
+        while x < LEFT + plot_w {
+            r.fill(
+                c,
+                self.gc,
+                Rectangle {
+                    x,
+                    y: plot_top,
+                    width: 2,
+                    height: 1,
+                },
+                grid,
+            )?;
+            x += 6;
+        }
+        let base = match g.shape {
+            Shape::Bars => plot_top + plot_h,
+            Shape::Mirror => plot_top + plot_h / 2,
+        };
+        let reach = match g.shape {
+            Shape::Bars => plot_h,
+            Shape::Mirror => plot_h / 2,
+        };
+        r.fill(
+            c,
+            self.gc,
+            Rectangle {
+                x: LEFT,
+                y: base,
+                width: plot_w as u16,
+                height: 1,
+            },
+            grid,
+        )?;
+        let bucket_x = |i: usize| LEFT + (plot_w as i32 * i as i32 / n as i32) as i16;
+        for (si, series) in folded.iter().enumerate() {
+            let role = g.series.get(si).map(|s| s.role).unwrap_or(Role::Primary);
+            for (i, v) in series.iter().enumerate() {
+                let Some(v) = v else { continue };
+                let x0 = bucket_x(i);
+                let x1 = bucket_x(i + 1);
+                let bw = (x1 - x0 - i16::from(x1 - x0 >= 3)).max(1);
+                let bh = gr::bar_height(*v, max, reach);
+                if bh == 0 {
+                    continue;
+                }
+                let rect = match (g.shape, role) {
+                    (Shape::Bars, Role::Primary) => Rectangle {
+                        x: x0,
+                        y: base - bh,
+                        width: bw as u16,
+                        height: bh as u16,
+                    },
+                    // A short mark at the value's height.
+                    (Shape::Bars, Role::Secondary) => Rectangle {
+                        x: x0,
+                        y: (base - bh).clamp(plot_top, base - 2),
+                        width: bw as u16,
+                        height: 2,
+                    },
+                    (Shape::Mirror, Role::Primary) => Rectangle {
+                        x: x0,
+                        y: base - bh,
+                        width: bw as u16,
+                        height: bh as u16,
+                    },
+                    (Shape::Mirror, Role::Secondary) => Rectangle {
+                        x: x0,
+                        y: base + 1,
+                        width: bw as u16,
+                        height: bh as u16,
+                    },
+                };
+                let colour = match role {
+                    Role::Primary => accent,
+                    Role::Secondary => fg,
+                };
+                r.fill(c, self.gc, rect, colour)?;
+            }
+        }
+        // The times under the plot.
+        let axis_y = top + h - lh / 6;
+        let [left, middle, right] = gr::axis(range);
+        r.line(c, self.gc, LEFT, axis_y, left, muted, bg)?;
+        let mw = r.width(middle);
+        r.line(
+            c,
+            self.gc,
+            LEFT + (plot_w - mw) / 2,
+            axis_y,
+            middle,
+            muted,
+            bg,
+        )?;
+        let rw = r.width(right);
+        r.line(c, self.gc, width - LEFT - rw, axis_y, right, muted, bg)?;
+        Ok(())
+    }
+
+    /// The thin accent bar left of a row at panel y `top` (or the ground
+    /// to erase it).
+    fn bar_at(&self, c: &RustConnection, top: i16, colour: u32) -> Result<()> {
         let lh = self.line_height.max(1);
-        let top = self.action_top - self.y + lh * index as i16 + lh / 4;
         c.change_gc(self.gc, &ChangeGCAux::new().foreground(colour))?;
         c.poly_fill_rectangle(
             self.win,
             self.gc,
             &[Rectangle {
                 x: 5,
-                y: top,
+                y: top + lh / 4,
                 width: 4,
                 height: (lh * 3 / 4).max(2) as u16,
             }],
@@ -509,61 +998,313 @@ impl Popup {
         Ok(())
     }
 
+    fn action_usable(&self, i: usize) -> bool {
+        self.actions
+            .get(i)
+            .is_some_and(|a| a.enabled && !a.separator && !a.header && !a.label.is_empty())
+    }
+
+    fn slider_indices(&self) -> Vec<usize> {
+        self.widgets
+            .borrow()
+            .iter()
+            .enumerate()
+            .filter(|(_, w)| matches!(w, Widget::Slider(_)))
+            .map(|(i, _)| i)
+            .collect()
+    }
+
     /// Mark an action row as the chosen one (pointer or arrow keys).
     pub fn hover(&self, c: &RustConnection, index: Option<usize>) -> Result<()> {
         self.opened.set(Instant::now());
-        let index = index.filter(|i| {
-            self.actions
-                .get(*i)
-                .is_some_and(|a| a.enabled && !a.separator && !a.label.is_empty())
-        });
+        let index = index.filter(|i| self.action_usable(*i));
         let old = self.hovered.get();
         if old == index {
             return Ok(());
         }
         if let Some(o) = old {
-            self.bar(c, o, self.background)?;
+            self.bar_at(c, self.rows.actions[o].0, self.colours.bg)?;
         }
         if let Some(n) = index {
-            self.bar(c, n, self.accent)?;
+            self.bar_at(c, self.rows.actions[n].0, self.colours.accent)?;
+            self.focus_slider(c, None)?;
         }
         self.hovered.set(index);
         c.flush()?;
         Ok(())
     }
 
-    /// The action row at a root y, if the pointer is over one.
-    fn action_at(&self, root_y: i16) -> Option<usize> {
-        if self.actions.is_empty() || root_y < self.action_top {
-            return None;
-        }
-        let i = ((root_y - self.action_top) / self.line_height.max(1)) as usize;
-        (i < self.actions.len()).then_some(i)
-    }
-
-    /// Move the chosen action up or down, skipping rows that do nothing.
-    pub fn step(&self, c: &RustConnection, delta: i32) -> Result<()> {
-        let n = self.actions.len() as i32;
-        if n == 0 {
+    fn focus_slider(&self, c: &RustConnection, index: Option<usize>) -> Result<()> {
+        let old = self.focused.get();
+        if old == index {
             return Ok(());
         }
-        let usable = |i: i32| {
-            self.actions
-                .get(i as usize)
-                .is_some_and(|a| a.enabled && !a.separator && !a.label.is_empty())
+        if let Some(o) = old.and_then(|o| self.rows.widgets.get(o)) {
+            self.bar_at(c, o.0, self.colours.bg)?;
+        }
+        if let Some(n) = index.and_then(|n| self.rows.widgets.get(n)) {
+            self.bar_at(c, n.0, self.colours.accent)?;
+        }
+        self.focused.set(index);
+        Ok(())
+    }
+
+    /// The action row at a root y, if the pointer is over one.
+    fn action_at(&self, root_y: i16) -> Option<usize> {
+        let rel = root_y - self.y;
+        self.rows
+            .actions
+            .iter()
+            .position(|(top, h)| rel >= *top && rel < top + h)
+    }
+
+    /// The widget row at a root y.
+    fn widget_at(&self, root_y: i16) -> Option<usize> {
+        let rel = root_y - self.y;
+        self.rows
+            .widgets
+            .iter()
+            .position(|(top, h)| rel >= *top && rel < top + h)
+    }
+
+    /// Move the focus up or down through the sliders and then the usable
+    /// actions, round the end.
+    pub fn step(&self, c: &RustConnection, delta: i32) -> Result<()> {
+        self.opened.set(Instant::now());
+        #[derive(Clone, Copy, PartialEq)]
+        enum Item {
+            Slider(usize),
+            Action(usize),
+        }
+        let mut items: Vec<Item> = self
+            .slider_indices()
+            .into_iter()
+            .map(Item::Slider)
+            .collect();
+        items.extend(
+            (0..self.actions.len())
+                .filter(|i| self.action_usable(*i))
+                .map(Item::Action),
+        );
+        if items.is_empty() {
+            return Ok(());
+        }
+        let current = match (self.focused.get(), self.hovered.get()) {
+            (Some(s), _) => items.iter().position(|i| *i == Item::Slider(s)),
+            (_, Some(a)) => items.iter().position(|i| *i == Item::Action(a)),
+            _ => None,
         };
-        let mut i = match self.hovered.get() {
-            Some(h) => h as i32,
-            None if delta > 0 => -1,
-            None => n,
+        let n = items.len() as i32;
+        let next = match current {
+            Some(p) => (p as i32 + delta).rem_euclid(n),
+            None if delta > 0 => 0,
+            None => n - 1,
         };
-        for _ in 0..n {
-            i = (i + delta).rem_euclid(n);
-            if usable(i) {
-                return self.hover(c, Some(i as usize));
+        match items[next as usize] {
+            Item::Slider(s) => {
+                self.hover(c, None)?;
+                self.focus_slider(c, Some(s))?;
+            }
+            Item::Action(a) => self.hover(c, Some(a))?,
+        }
+        c.flush()?;
+        Ok(())
+    }
+
+    /// The slider under a drag or a click at a root position, and the value
+    /// that position stands for.
+    fn slider_value_at(&self, index: usize, root_x: i16) -> Option<u32> {
+        let advance = self.advance.get().max(1);
+        let widgets = self.widgets.borrow();
+        let Widget::Slider(s) = widgets.get(index)? else {
+            return None;
+        };
+        let track = self.slider_track(s, advance);
+        Some(track.value_at(root_x - self.x))
+    }
+
+    /// Where every slider's track starts: after the widest icon and label,
+    /// so that the tracks of one panel line up.
+    fn slider_x(&self, r: &Renderer, advance: i16) -> i16 {
+        let widgets = self.widgets.borrow();
+        widgets
+            .iter()
+            .filter_map(|w| match w {
+                Widget::Slider(s) => Some(s),
+                _ => None,
+            })
+            .map(|s| {
+                let mut x = LEFT;
+                if let Some(ch) = s.icon.chars().next() {
+                    x += r.icon_advance(ch) + advance;
+                }
+                if !s.label.is_empty() {
+                    x += r.width(&s.label) + advance;
+                }
+                x
+            })
+            .fold(LEFT + 3 * advance, i16::max)
+    }
+
+    fn slider_track(&self, _s: &crate::slider::Slider, advance: i16) -> crate::slider::Track {
+        // The same arithmetic as the paint.
+        let renderer = self.renderer.borrow();
+        let x = renderer
+            .as_ref()
+            .map_or(LEFT + 3 * advance, |r| self.slider_x(r, advance));
+        let pct_w = renderer
+            .as_ref()
+            .map(|r| r.width("100%"))
+            .unwrap_or(advance * 4);
+        crate::slider::track(x, self.width as i16, pct_w, advance)
+    }
+
+    /// Show a new value on a slider (repainting only its row). Returns the
+    /// slider when the value changed.
+    pub fn set_slider(
+        &self,
+        c: &RustConnection,
+        root: Window,
+        index: usize,
+        value: u32,
+    ) -> Result<Option<crate::slider::Slider>> {
+        self.opened.set(Instant::now());
+        let changed = {
+            let mut widgets = self.widgets.borrow_mut();
+            match widgets.get_mut(index) {
+                Some(Widget::Slider(s)) if s.value != value.min(100) => {
+                    s.value = value.min(100);
+                    Some(s.clone())
+                }
+                _ => None,
+            }
+        };
+        if changed.is_some() {
+            self.paint_widget(c, root, index)?;
+        }
+        Ok(changed)
+    }
+
+    /// A slider's value from its source while nobody moves it (a hotkey
+    /// changed the volume): repainted only when it differs.
+    pub fn follow_slider(
+        &self,
+        c: &RustConnection,
+        root: Window,
+        index: usize,
+        value: u32,
+    ) -> Result<()> {
+        if self.dragging.get() == Some(index) {
+            return Ok(());
+        }
+        let changed = {
+            let mut widgets = self.widgets.borrow_mut();
+            match widgets.get_mut(index) {
+                Some(Widget::Slider(s)) if s.value != value.min(100) => {
+                    s.value = value.min(100);
+                    true
+                }
+                _ => false,
+            }
+        };
+        if changed {
+            self.paint_widget(c, root, index)?;
+        }
+        Ok(())
+    }
+
+    /// The sliders, by widget index.
+    pub fn sliders(&self) -> Vec<(usize, crate::slider::Slider)> {
+        self.widgets
+            .borrow()
+            .iter()
+            .enumerate()
+            .filter_map(|(i, w)| match w {
+                Widget::Slider(s) => Some((i, s.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The slider at a widget index.
+    pub fn slider(&self, index: usize) -> Option<crate::slider::Slider> {
+        match self.widgets.borrow().get(index) {
+            Some(Widget::Slider(s)) => Some(s.clone()),
+            _ => None,
+        }
+    }
+
+    /// True when a row repaints by itself while the panel is open.
+    pub fn live(&self) -> bool {
+        self.widgets.borrow().iter().any(Widget::live)
+    }
+
+    /// A new level for the live meters; repainted when it moved visibly.
+    pub fn set_level(&self, c: &RustConnection, root: Window, level: f32) -> Result<()> {
+        let mut dirty = Vec::new();
+        for (i, w) in self.widgets.borrow_mut().iter_mut().enumerate() {
+            if let Widget::Meter { level: l, .. } = w {
+                if (*l - level).abs() >= 1.0 / 48.0 {
+                    *l = level;
+                    dirty.push(i);
+                }
+            }
+        }
+        for i in dirty {
+            self.paint_widget(c, root, i)?;
+        }
+        Ok(())
+    }
+
+    /// Show another range in every graph of the panel.
+    pub fn set_range(
+        &self,
+        c: &RustConnection,
+        root: Window,
+        range: crate::graph::Range,
+    ) -> Result<()> {
+        self.opened.set(Instant::now());
+        if self.range.get() == range {
+            return Ok(());
+        }
+        self.range.set(range);
+        let n = self.widgets.borrow().len();
+        for i in 0..n {
+            let repaint = matches!(
+                self.widgets.borrow().get(i),
+                Some(Widget::Graph(_) | Widget::Ranges)
+            );
+            if repaint {
+                self.paint_widget(c, root, i)?;
             }
         }
         Ok(())
+    }
+
+    fn has_ranges(&self) -> bool {
+        self.widgets
+            .borrow()
+            .iter()
+            .any(|w| matches!(w, Widget::Ranges))
+    }
+
+    /// The range under a click on the range row.
+    fn range_at(&self, root_x: i16) -> Option<crate::graph::Range> {
+        let advance = self.advance.get().max(1);
+        let renderer = self.renderer.borrow();
+        let mut x = self.x + LEFT;
+        for range in crate::graph::Range::ALL {
+            let w = renderer
+                .as_ref()
+                .map(|r| r.width(range.label()))
+                .unwrap_or(advance * range.label().chars().count() as i16)
+                + 2 * advance;
+            if root_x >= x && root_x < x + w {
+                return Some(range);
+            }
+            x += w + advance;
+        }
+        None
     }
 
     /// True when a pointer position is inside the panel.
@@ -591,9 +1332,12 @@ impl Popup {
             .link_at(line as usize, (rel_x / advance) as usize)
     }
 
-    /// Expire the panel after the configured time.
+    /// Expire the panel after the configured time. Never while a slider is
+    /// held.
     pub fn expired(&self) -> bool {
-        !self.timeout.is_zero() && self.opened.get().elapsed() >= self.timeout
+        self.dragging.get().is_none()
+            && !self.timeout.is_zero()
+            && self.opened.get().elapsed() >= self.timeout
     }
 
     pub fn window(&self) -> Window {
@@ -618,6 +1362,16 @@ impl Popup {
     }
 }
 
+/// The track colour: the theme's border, or its dimmed text colour when the
+/// border is the background itself (a borderless theme).
+fn border_or(border: u32, muted: u32, bg: u32) -> u32 {
+    if border == bg {
+        muted
+    } else {
+        border
+    }
+}
+
 /// Reaction to an event while a panel is open.
 pub enum Outcome {
     /// Keep the panel.
@@ -634,6 +1388,12 @@ pub enum Outcome {
     Hover(Option<usize>),
     /// The arrow keys moved the chosen action.
     Step(i32),
+    /// A slider (widget index) moved to this value.
+    Slider(usize, u32),
+    /// The pointer let go of a slider: send its last value now.
+    SliderDone(usize),
+    /// Show the graphs over another range.
+    Range(crate::graph::Range),
 }
 
 impl Popup {
@@ -643,24 +1403,63 @@ impl Popup {
             // A click on the catch window is by definition outside the panel.
             Event::ButtonPress(e) if e.event == self.catch => Outcome::Close,
             Event::ButtonPress(e) => {
-                // The bottom line is an action, not explanatory content.
                 if self.contains(e.root_x, e.root_y) {
-                    if !self.actions.is_empty() && e.detail == 1 && e.root_y >= self.action_top {
-                        let row = (e.root_y - self.action_top) / self.line_height.max(1);
-                        let index = row.max(0) as usize;
-                        if let Some(action) = self.actions.get(index) {
-                            if action.enabled && !action.separator {
-                                return Outcome::Action(index);
-                            }
+                    self.opened.set(Instant::now());
+                    if let Some(w) = self.widget_at(e.root_y) {
+                        let is_slider = self.slider(w).is_some();
+                        if is_slider {
+                            let current = self.slider(w).map(|s| s.value).unwrap_or(0);
+                            return match e.detail {
+                                1 => {
+                                    self.dragging.set(Some(w));
+                                    match self.slider_value_at(w, e.root_x) {
+                                        Some(v) => Outcome::Slider(w, v),
+                                        None => Outcome::Keep,
+                                    }
+                                }
+                                4 => Outcome::Slider(
+                                    w,
+                                    (current as i32 + crate::slider::WHEEL_STEP).clamp(0, 100)
+                                        as u32,
+                                ),
+                                5 => Outcome::Slider(
+                                    w,
+                                    (current as i32 - crate::slider::WHEEL_STEP).clamp(0, 100)
+                                        as u32,
+                                ),
+                                _ => Outcome::Keep,
+                            };
+                        }
+                        let ranges = matches!(self.widgets.borrow().get(w), Some(Widget::Ranges));
+                        if ranges && e.detail == 1 {
+                            return match self.range_at(e.root_x) {
+                                Some(r) => Outcome::Range(r),
+                                None => Outcome::Keep,
+                            };
+                        }
+                        if self.has_ranges() && matches!(e.detail, 4 | 5) {
+                            return Outcome::Range(self.range.get().step(if e.detail == 4 {
+                                -1
+                            } else {
+                                1
+                            }));
                         }
                         return Outcome::Keep;
+                    }
+                    if !self.actions.is_empty() && e.detail == 1 {
+                        if let Some(index) = self.action_at(e.root_y) {
+                            if self.action_usable(index) {
+                                return Outcome::Action(index);
+                            }
+                            return Outcome::Keep;
+                        }
                     }
                     if e.detail == 1 && !self.decor.links.is_empty() {
                         if let Some(url) = self.link_at(e.root_x, e.root_y) {
                             return Outcome::Open(url.to_string());
                         }
                     }
-                    if self.controls && e.detail == 1 {
+                    if self.controls && e.detail == 1 && self.action_at(e.root_y).is_none() {
                         return Outcome::Controls;
                     }
                     return Outcome::Keep;
@@ -670,23 +1469,60 @@ impl Popup {
                 // stay responsive.
                 Outcome::Close
             }
+            Event::ButtonRelease(e) if e.detail == 1 => match self.dragging.take() {
+                Some(w) => Outcome::SliderDone(w),
+                None => Outcome::Keep,
+            },
+            Event::MotionNotify(_) if self.dragging.get().is_some() => {
+                let Event::MotionNotify(e) = event else {
+                    return Outcome::Keep;
+                };
+                let w = self.dragging.get().unwrap_or(0);
+                match self.slider_value_at(w, e.root_x) {
+                    Some(v) => Outcome::Slider(w, v),
+                    None => Outcome::Keep,
+                }
+            }
             Event::MotionNotify(e) if !self.actions.is_empty() => {
                 Outcome::Hover(self.action_at(e.root_y))
             }
             Event::LeaveNotify(_) if !self.actions.is_empty() => Outcome::Hover(None),
-            // Up and Down choose an action.
-            Event::KeyPress(e) if !self.actions.is_empty() && e.detail == 111 => Outcome::Step(-1),
-            Event::KeyPress(e) if !self.actions.is_empty() && e.detail == 116 => Outcome::Step(1),
+            // Up and Down choose a slider or an action.
+            Event::KeyPress(e) if e.detail == 111 && self.focusable() => Outcome::Step(-1),
+            Event::KeyPress(e) if e.detail == 116 && self.focusable() => Outcome::Step(1),
+            // Left and Right move a focused slider, else the graphs' range.
+            Event::KeyPress(e) if matches!(e.detail, 113 | 114) => {
+                let delta = if e.detail == 113 { -1 } else { 1 };
+                if let Some(s) = self
+                    .focused
+                    .get()
+                    .and_then(|f| self.slider(f).map(|s| (f, s)))
+                {
+                    return Outcome::Slider(s.0, s.1.stepped(delta * crate::slider::KEY_STEP));
+                }
+                if self.has_ranges() {
+                    return Outcome::Range(self.range.get().step(delta));
+                }
+                // A panel with sliders only: the first one.
+                if let Some((i, s)) = self.sliders().into_iter().next() {
+                    return Outcome::Slider(i, s.stepped(delta * crate::slider::KEY_STEP));
+                }
+                Outcome::Keep
+            }
             // Return runs the chosen action, or opens the explicit controls.
             Event::KeyPress(e) if e.detail == 36 => match self.hovered.get() {
                 Some(i) => Outcome::Action(i),
                 None if self.controls => Outcome::Controls,
-                None if !self.actions.is_empty() => Outcome::Keep,
+                None if self.focusable() => Outcome::Keep,
                 None => Outcome::Close,
             },
             Event::KeyPress(_) => Outcome::Close,
             _ => Outcome::Keep,
         }
+    }
+
+    fn focusable(&self) -> bool {
+        !self.actions.is_empty() || !self.slider_indices().is_empty()
     }
 }
 
@@ -883,6 +1719,73 @@ mod tests {
         assert_eq!(narrow, advance);
         let row = split_icon("○ \u{f025} Studio").unwrap();
         assert_eq!(icon_row_x(14, &row, advance, narrow), (32, 50));
+    }
+
+    fn row(label: &str, separator: bool, header: bool) -> ActionRow {
+        ActionRow {
+            label: label.into(),
+            enabled: true,
+            separator,
+            header,
+        }
+    }
+
+    #[test]
+    fn widgets_sit_between_the_lines_and_the_actions() {
+        let lh = 23;
+        // The old panel: lines, a gap row, actions, footer.
+        let old = layout(
+            lh,
+            2,
+            &[],
+            &[row("a", false, false), row("b", false, false)],
+            false,
+        );
+        assert_eq!(old.actions, [(10 + lh * 4, lh), (10 + lh * 5, lh)]);
+        assert_eq!(old.height, (lh * 7 + 14) as u16);
+        // An informational panel with a control view keeps its extra row.
+        let info = layout(lh, 3, &[], &[], true);
+        assert_eq!(info.height, (lh * 6 + 14) as u16);
+        assert_eq!(info.footer, 10 + lh * 5);
+        // Sliders and a graph after half a row; a separator is half a row.
+        let slider = Widget::Slider(crate::slider::Slider::new(
+            crate::slider::Kind::Volume,
+            "",
+            "",
+            40,
+        ));
+        let graph = Widget::Graph(crate::graph::Graph {
+            title: "CPU".into(),
+            unit: crate::graph::Unit::Percent,
+            fold: crate::graph::Fold::Average,
+            shape: crate::graph::Shape::Bars,
+            fixed_max: Some(100.0),
+            series: Vec::new(),
+        });
+        let l = layout(
+            lh,
+            1,
+            &[slider, Widget::Ranges, graph],
+            &[
+                row("x", false, false),
+                row("", true, false),
+                row("More", false, false),
+            ],
+            false,
+        );
+        let first = 10 + lh * 2 + lh / 2;
+        assert_eq!(l.widgets[0], (first, lh));
+        assert_eq!(l.widgets[1], (first + lh, lh));
+        assert_eq!(l.widgets[2], (first + 2 * lh, lh * 4 + lh / 2));
+        let actions = first + 2 * lh + lh * 4 + lh / 2 + lh / 2;
+        assert_eq!(l.actions[0], (actions, lh));
+        assert_eq!(l.actions[1], (actions + lh, lh / 2));
+        assert_eq!(l.actions[2], (actions + lh + lh / 2, lh));
+        // Rows never overlap.
+        let mut all: Vec<(i16, i16)> = l.widgets.iter().chain(&l.actions).copied().collect();
+        all.sort();
+        assert!(all.windows(2).all(|w| w[0].0 + w[0].1 <= w[1].0));
+        assert!(l.footer - lh >= all.last().map(|r| r.0 + r.1).unwrap());
     }
 
     #[test]

@@ -41,6 +41,12 @@ where a real control view exists, the panel hands over to NIRU Launcher.
   address) in the clock's calendar: day markers, an agenda and click-to-open,
   and a reminder notification before each timed event.
 - Optional transparency through the compositor and HiDPI scaling from `Xft.dpi`.
+- Panels in one pattern: status lines, quick choices, devices, then More…
+  to the launcher view. Sliders for volume, microphone and brightness, a live
+  microphone level meter, and 1 h, 6 h and 24 h graphs of CPU, temperature,
+  memory, network and battery from a small on-disk history.
+- Contextual modules (headset, drives, recording, dictation, media) that show
+  only while relevant, and the quiet and strict bars of NIRUWM's desktop modes.
 
 ## Requirements
 
@@ -199,7 +205,12 @@ yours), `disk_warn` (1-99, default 90: when the `disk` module appears),
 `presenting_hide` (modules hidden while `niructl present on` is active, such as
 media titles, notifications and updates; see
 [Hidden while presenting](docs/CONFIGURATION.md#hidden-while-presenting)), and
-`battery`/`network`/`wifi` switches. Set `NIRU_UI_SCALE` (0.75 to 2.5) to
+`battery`/`network`/`wifi` switches. `quiet_hide` lists what a quiet desktop mode
+hides, `[bar.contextual]` chooses which modules show only while relevant, and
+`[bar.history]` turns the graphs' history off or shortens it; see
+[Quiet and strict bars](docs/CONFIGURATION.md#quiet-and-strict-bars),
+[Contextual modules](docs/CONFIGURATION.md#contextual-modules) and
+[History graphs](docs/CONFIGURATION.md#history-graphs). Set `NIRU_UI_SCALE` (0.75 to 2.5) to
 override HiDPI detection.
 
 Panels close on a click on the same module, a click elsewhere or Escape.

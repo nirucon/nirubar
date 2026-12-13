@@ -6,13 +6,12 @@
 //!
 //! The bar runs as a separate process, so a bar crash never takes the window
 //! manager with it.
-// TEMPORARY: the new panel helpers are wired into the bar in the next commit.
-#![allow(dead_code)]
 
 mod ambient;
 mod audio_monitor;
 mod av;
 // The same file as NIRUWM's; the bar only reads levels.
+#[allow(dead_code)]
 mod backlight;
 mod battery_history;
 mod bluetooth;
@@ -30,6 +29,7 @@ mod helpers;
 mod history;
 mod ics;
 mod layout;
+mod level;
 mod media_monitor;
 mod menu;
 mod microphone;
@@ -64,6 +64,7 @@ mod tz;
 mod updates;
 mod watch;
 mod weather;
+mod widgets;
 mod wmstate;
 
 use config::{Config, Result, Theme};
@@ -390,6 +391,7 @@ fn is_dismiss_key(event: &Event) -> bool {
 fn event_is_from(event: &Event, window: Window) -> bool {
     match event {
         Event::ButtonPress(e) => e.event == window,
+        Event::ButtonRelease(e) => e.event == window,
         Event::KeyPress(e) => e.event == window,
         Event::Expose(e) => e.window == window,
         Event::MotionNotify(e) => e.event == window,
@@ -644,6 +646,19 @@ struct Bar {
     screen_num: usize,
     /// `_NIRUBAR_SELECTION_ALL`, held by an `--all-monitors` process.
     all_selection: Option<Atom>,
+    /// Contextual modules (`[bar.contextual]`): per module, whether it
+    /// shows and until when it lingers.
+    gates: Vec<contextual::Gate>,
+    /// The last text each contextual module showed, kept while it lingers.
+    gate_texts: Vec<String>,
+    /// The desktop mode's bar (full, quiet, strict) of the last frame.
+    bar_mode: wmstate::BarMode,
+    /// The once-a-minute history behind the panel graphs.
+    history: Option<history::History>,
+    /// Slider values on their way to `wpctl`/`niructl`, by slider key.
+    slider_jobs: HashMap<String, (slider::Kind, slider::Debounce)>,
+    /// The microphone level of an open panel, with its window's index.
+    meter: Option<(usize, level::Meter)>,
 }
 
 /// The part of a bar that belongs to one window (one monitor). `Bar` holds
@@ -1010,6 +1025,11 @@ impl Bar {
         let first = states.next().ok_or("no bar window")?;
         let mut parked: Vec<Option<OutputState>> = vec![None];
         parked.extend(states.map(Some));
+        let history = cfg
+            .bar
+            .history
+            .enabled
+            .then(|| history::History::start(cfg.bar.history.keep_hours));
         let bar = Self {
             c,
             root,
@@ -1073,6 +1093,12 @@ impl Bar {
             all_monitors,
             screen_num: s,
             all_selection,
+            gates: Vec::new(),
+            gate_texts: Vec::new(),
+            bar_mode: wmstate::BarMode::Full,
+            history,
+            slider_jobs: HashMap::new(),
+            meter: None,
         };
         if all_monitors {
             bar.watch_randr();
@@ -1885,7 +1911,7 @@ impl Bar {
 
         // Workspaces are cells, drawn first on the left.
         let cell = self.cells;
-        let show_workspaces = self.cfg.bar.modules.iter().any(|m| m == "workspaces");
+        let show_workspaces = self.workspaces_shown();
         if show_workspaces {
             for i in 0..self.workspaces.names.len() {
                 let x = (i as i16) * cell;
@@ -1979,7 +2005,11 @@ impl Bar {
         // overflow indicator reachable. Workspace cells never move.
         const TRAY_ITEM: usize = usize::MAX;
         let tray_width = self.tray.as_ref().map(|t| t.width()).unwrap_or(0) as i16;
-        let strip_width = sni_width.saturating_add(tray_width);
+        let strip_width = if self.mode_hides("tray") {
+            0
+        } else {
+            sni_width.saturating_add(tray_width)
+        };
         let right_edge = i16::try_from(self.width).unwrap_or(i16::MAX) - 10;
         let workspace_width = if show_workspaces {
             self.cells * self.workspaces.names.len() as i16
@@ -2172,13 +2202,18 @@ impl Bar {
         //
         // It is drawn here and nowhere else: a second call would compute the
         // title-delay timer a second time and could turn it off again.
-        let title = if self.cfg.bar.show_title && self.title_shown.is_some() {
-            self.title_text()
-        } else {
-            String::new()
-        };
+        let title =
+            if self.cfg.bar.show_title && self.title_shown.is_some() && !self.mode_hides("title") {
+                self.title_text()
+            } else {
+                String::new()
+            };
         // The tab row of a monocle or deck workspace takes the title's place.
-        let tab_list = self.current_tabs();
+        let tab_list = if self.mode_hides("tabs") {
+            Vec::new()
+        } else {
+            self.current_tabs()
+        };
         self.tab_slots.clear();
         if !title.is_empty() || !tab_list.is_empty() {
             let first_x = tray_x
@@ -2609,6 +2644,7 @@ impl Bar {
                 }
             })
             .collect();
+        let modules = self.visible(modules);
         self.rendered = modules.clone();
         let progress: Vec<Option<u16>> = self
             .modules
@@ -2643,8 +2679,9 @@ impl Bar {
         // status, title and icon bytes take part so a tray change is painted
         // on the next idle tick.
         format!(
-            "{width}:{tray_width}:{sni_key}:{tag}:{occupied:?}:{urgent:?}:{modules:?}:{progress:?}:{title}:{tabs:?}",
-            width = self.width
+            "{width}:{tray_width}:{sni_key}:{tag}:{occupied:?}:{urgent:?}:{modules:?}:{progress:?}:{title}:{tabs:?}:{mode:?}",
+            width = self.width,
+            mode = self.bar_mode
         )
     }
 
@@ -2899,6 +2936,7 @@ impl Bar {
             false,
             self.cfg.popup_timeout("tray"),
             &DECOR_NONE,
+            Vec::new(),
         )?;
         self.sni_menu = Some(SniMenu {
             item_address: item.address.clone(),
@@ -2967,6 +3005,7 @@ impl Bar {
             false,
             self.cfg.popup_timeout("scratchpad"),
             &DECOR_NONE,
+            Vec::new(),
         )?);
         self.scratch_menu = Some(slots.iter().map(|s| s.slot).collect());
         Ok(())
@@ -3042,9 +3081,7 @@ impl Bar {
     /// With a panel open, the same module toggles it and any other spot
     /// closes it; a click on a different module then opens that one.
     fn click(&mut self, x: i16) -> Result<()> {
-        if self.cfg.bar.modules.iter().any(|m| m == "workspaces")
-            && x < self.cells * self.workspaces.names.len() as i16
-        {
+        if self.workspaces_shown() && x < self.cells * self.workspaces.names.len() as i16 {
             self.close_popup()?;
             let tag = (x / self.cells)
                 .clamp(0, self.workspaces.names.len().saturating_sub(1) as i16)
@@ -3080,6 +3117,7 @@ impl Bar {
                     false,
                     self.cfg.popup_timeout("overflow"),
                     &DECOR_NONE,
+                    Vec::new(),
                 )?);
                 return Ok(());
             }
@@ -3138,17 +3176,36 @@ impl Bar {
             foreground: Theme::pixel(&self.theme.foreground).unwrap_or(0xcc_cc_cc),
         };
         let module_name = self.modules.get(index).map_or("", |m| m.name());
-        let content = self
-            .modules
-            .get_mut(index)
-            .and_then(|m| m.popup_decorated(&palette));
+        // Strict focus: the clock is all there is, and its panel is the way
+        // out (Clock's own calendar and rows come back with the full bar).
+        let strict_clock = module_name == "clock" && self.bar_mode == wmstate::BarMode::Strict;
+        let content = if strict_clock {
+            let now = chrono::Local::now();
+            let date = format!(
+                "{}  {}",
+                now.format(&self.cfg.bar.date_format),
+                now.format(&self.cfg.bar.time_format)
+            );
+            Some((
+                "Strict focus".to_string(),
+                menu::strict_clock_lines(date),
+                popup::Decor::default(),
+            ))
+        } else {
+            self.modules
+                .get_mut(index)
+                .and_then(|m| m.popup_decorated(&palette))
+        };
         // What the panel can do: the module's own rows, then its settings
         // view (which otherwise is the footer's Return).
-        let mut actions = self
-            .modules
-            .get_mut(index)
-            .map(|m| m.actions())
-            .unwrap_or_default();
+        let mut actions = if strict_clock {
+            menu::strict_clock_actions()
+        } else {
+            self.modules
+                .get_mut(index)
+                .map(|m| m.actions())
+                .unwrap_or_default()
+        };
         if !actions.is_empty() && !menu::has_more(&actions) {
             if let Some(control) = self.modules.get(index).and_then(|m| m.controls()) {
                 actions.push(module::Action::from_control(
@@ -3166,8 +3223,13 @@ impl Bar {
                 header: a.style == popup::RowStyle::Header,
             })
             .collect();
-        let controls = controls && actions.is_empty();
+        let controls = controls && actions.is_empty() && !strict_clock;
         self.panel_actions = actions;
+        let widgets = if strict_clock || content.is_none() {
+            Vec::new()
+        } else {
+            widgets::for_module(module_name, &self.widget_ctx())
+        };
         if let Some((title, lines, decor)) = content {
             self.popup = Some(popup::Popup::open(
                 &self.c,
@@ -3189,7 +3251,12 @@ impl Bar {
                 controls,
                 self.cfg.popup_timeout(module_name),
                 &decor,
+                widgets,
             )?);
+            if self.popup.as_ref().is_some_and(popup::Popup::live) {
+                self.meter = level::Meter::start().map(|m| (self.cur, m));
+                self.live_rows()?;
+            }
         }
         Ok(())
     }
@@ -3341,7 +3408,181 @@ impl Bar {
         self.draw()
     }
 
+    /// Whether the desktop mode's bar hides `name` (a module, `tray`,
+    /// `title`, `tabs` or `workspaces`).
+    fn mode_hides(&self, name: &str) -> bool {
+        contextual::hidden_by_mode(name, self.bar_mode, &self.cfg.bar.quiet_hide)
+    }
+
+    fn workspaces_shown(&self) -> bool {
+        self.cfg.bar.modules.iter().any(|m| m == "workspaces") && !self.mode_hides("workspaces")
+    }
+
+    /// The module texts as the bar shows them: the mode's bar hides some,
+    /// contextual modules show only while relevant (and linger a moment),
+    /// and a module that is not contextual shows its idle icon.
+    fn visible(&mut self, mut texts: Vec<String>) -> Vec<String> {
+        self.bar_mode = wmstate::bar_mode();
+        let now = std::time::Instant::now();
+        if self.gates.len() != self.modules.len() {
+            self.gates = vec![contextual::Gate::default(); self.modules.len()];
+            self.gate_texts = vec![String::new(); self.modules.len()];
+        }
+        for (i, m) in self.modules.iter().enumerate() {
+            let name = m.name();
+            let Some(text) = texts.get_mut(i) else {
+                continue;
+            };
+            if contextual::hidden_by_mode(name, self.bar_mode, &self.cfg.bar.quiet_hide) {
+                text.clear();
+                continue;
+            }
+            if !contextual::MODULES.contains(&name)
+                || self.cfg.bar.hidden_while_presenting(name, self.presenting)
+            {
+                continue;
+            }
+            if self.cfg.bar.contextual.on(name) {
+                let relevant = !text.is_empty() && m.relevant().unwrap_or(true);
+                let linger = if name == "media" {
+                    contextual::MEDIA_LINGER
+                } else {
+                    contextual::LINGER
+                };
+                if self.gates[i].update(relevant, linger, now) {
+                    if text.is_empty() {
+                        text.clone_from(&self.gate_texts[i]);
+                    } else {
+                        self.gate_texts[i].clone_from(text);
+                    }
+                } else {
+                    text.clear();
+                }
+            } else if text.is_empty() {
+                *text = contextual::idle_text(name, &self.icons);
+            }
+        }
+        texts
+    }
+
+    /// When a lingering contextual module has to go.
+    fn gate_deadline(&self) -> Option<std::time::Instant> {
+        self.gates
+            .iter()
+            .filter_map(contextual::Gate::deadline)
+            .min()
+    }
+
+    /// A slider moved: send its value, at most every few frames, and the
+    /// last one when the pointer lets go.
+    fn slider_send(&mut self, s: &slider::Slider, force: bool) {
+        let key = s.key();
+        let now = std::time::Instant::now();
+        let job = self
+            .slider_jobs
+            .entry(key.clone())
+            .or_insert_with(|| (s.kind.clone(), slider::Debounce::default()));
+        job.0 = s.kind.clone();
+        let mut value = job.1.set(s.value, now);
+        if force && value.is_none() {
+            value = job.1.due(now, true);
+        }
+        if let Some(v) = value {
+            self.run_slider(&key, v);
+        }
+    }
+
+    fn run_slider(&mut self, key: &str, value: u32) {
+        if self.helpers.running(key) {
+            // The last command still runs: this value goes next.
+            if let Some(job) = self.slider_jobs.get_mut(key) {
+                job.1.requeue(value, std::time::Instant::now());
+            }
+            return;
+        }
+        let Some((kind, _)) = self.slider_jobs.get(key) else {
+            return;
+        };
+        if let Some((program, args)) = slider::command(kind, value) {
+            if let Err(error) = self.helpers.spawn(key, &program, &args) {
+                helpers::notify_failure(&error);
+            }
+        }
+    }
+
+    /// Send the slider values whose time has come.
+    fn flush_sliders(&mut self) {
+        let now = std::time::Instant::now();
+        let due: Vec<(String, u32)> = self
+            .slider_jobs
+            .iter_mut()
+            .filter_map(|(k, j)| j.1.due(now, false).map(|v| (k.clone(), v)))
+            .collect();
+        if due.is_empty() {
+            return;
+        }
+        for failure in self.helpers.reap() {
+            helpers::notify_failure(&failure);
+        }
+        for (key, value) in due {
+            self.run_slider(&key, value);
+        }
+    }
+
+    fn slider_deadline(&self) -> Option<std::time::Instant> {
+        self.slider_jobs
+            .values()
+            .filter_map(|j| j.1.deadline())
+            .min()
+    }
+
+    fn widget_ctx(&self) -> widgets::Ctx<'_> {
+        let b = &self.cfg.brightness;
+        widgets::Ctx {
+            history: self.history.as_ref(),
+            brightness_device: b.get("device").and_then(|v| v.as_str()).unwrap_or(""),
+            dim_below_floor: b
+                .get("dim_below_floor")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true),
+            meter: std::env::var_os("NIRUBAR_LEVEL_FIXTURE").is_some()
+                || wmstate::find_in_path("pw-record").is_some(),
+        }
+    }
+
+    /// Live rows of the current window's panel: the level meter, and the
+    /// sliders following their source (a hotkey changed the volume) while
+    /// nobody moves them.
+    fn live_rows(&mut self) -> Result<()> {
+        let Some(p) = &self.popup else {
+            return Ok(());
+        };
+        if let Some((_, meter)) = self.meter.as_ref().filter(|(o, _)| *o == self.cur) {
+            p.set_level(&self.c, self.root, meter.level())?;
+        }
+        let now = std::time::Instant::now();
+        let ctx = self.widget_ctx();
+        for (i, s) in p.sliders() {
+            let key = s.key();
+            let busy = self.helpers.running(&key)
+                || self.slider_jobs.get(&key).is_some_and(|j| {
+                    j.1.deadline().is_some()
+                        || j.1.recently(now, std::time::Duration::from_millis(1500))
+                });
+            if busy {
+                continue;
+            }
+            if let Some(v) = widgets::current(&s.kind, &ctx) {
+                p.follow_slider(&self.c, self.root, i, v)?;
+            }
+        }
+        Ok(())
+    }
+
     fn close_popup(&mut self) -> Result<()> {
+        if self.meter.as_ref().is_some_and(|(o, _)| *o == self.cur) {
+            self.meter = None;
+        }
         self.sni_menu = None;
         self.scratch_menu = None;
         self.panel_actions.clear();
@@ -3422,7 +3663,18 @@ impl Bar {
             state.screen_modules = screen_modules(modules, icons, state);
         }
         self.shared_rendered.clear();
+        self.gates.clear();
         self.cells = cfg.bar.cell_width as i16;
+        if cfg.bar.history.enabled != self.history.is_some() {
+            if let Some(h) = self.history.as_mut() {
+                h.save();
+            }
+            self.history = cfg
+                .bar
+                .history
+                .enabled
+                .then(|| history::History::start(cfg.bar.history.keep_hours));
+        }
         self.cfg = cfg;
         self.invalidate_all(true);
         self.select(back);
@@ -3430,9 +3682,10 @@ impl Bar {
         self.draw()
     }
 
-    /// NIRUWM's event stream, for the modules that show its state. The root
-    /// properties keep working without it (an older NIRUWM). Started once,
-    /// and only when a module wants it.
+    /// NIRUWM's event stream, for the modules that show its state and the
+    /// mode's bar (quiet, strict). The root properties keep working without
+    /// it (an older NIRUWM). Started once, and only when a module wants it:
+    /// a bar of status modules alone runs nothing.
     fn start_events(&self) {
         if self
             .cfg
@@ -3485,17 +3738,28 @@ impl Bar {
                 Some(e) => e,
                 None => {
                     let back = self.cur;
-                    let (mut reopen, mut popup) = (false, false);
+                    let (mut reopen, mut popup, mut live) = (false, false, false);
                     for index in 0..self.outputs() {
                         self.select(index);
                         if self.popup.as_ref().map(|p| p.expired()).unwrap_or(false) {
                             self.close_popup()?;
                         }
                         self.reopen_due()?;
+                        self.live_rows()?;
                         reopen |= self.reopen.is_some();
                         popup |= self.popup.is_some();
+                        live |= self.popup.as_ref().is_some_and(popup::Popup::live);
                     }
                     self.select(back);
+                    self.flush_sliders();
+                    // One history sample a minute, read when the minute
+                    // turns: no thread and no timer of its own.
+                    if let Some(h) = self.history.as_mut() {
+                        let now = history::unix_now();
+                        if h.due(now) {
+                            h.tick(now);
+                        }
+                    }
                     // A moving title needs the frame rate; everything else
                     // can wait for an event or the next second. A bar that
                     // repaints all the time burns a core for nothing.
@@ -3511,14 +3775,32 @@ impl Bar {
                     if let Some(every) = self.file_check_every {
                         due = due.min(self.files_checked + every);
                     }
+                    if let Some(h) = &self.history {
+                        due = due.min(h.next_due());
+                    }
+                    if let Some(at) = self.gate_deadline() {
+                        // A lingering module leaves: draw the bar again.
+                        if at <= now {
+                            self.invalidate_all(false);
+                        }
+                        due = due.min(at.max(now + std::time::Duration::from_millis(20)));
+                    }
+                    if let Some(at) = self.slider_deadline() {
+                        due = due.min(at);
+                    }
                     let idle = millis_until(now, due);
+                    let moving = self.modules.iter().enumerate().any(|(i, m)| {
+                        m.scrolling() && self.rendered.get(i).is_some_and(|t| !t.is_empty())
+                    });
                     let timeout = if !self.pending_steps.is_empty() || self.pending_tab.is_some() {
                         40.min(idle)
+                    } else if live {
+                        (level::EVERY.as_millis() as i32).min(idle)
                     } else if reopen {
                         100.min(idle)
                     } else if popup {
                         250.min(idle)
-                    } else if self.modules.iter().any(|m| m.scrolling()) {
+                    } else if moving {
                         33.min(idle)
                     } else {
                         idle
@@ -3583,6 +3865,10 @@ impl Bar {
             if quit {
                 break;
             }
+        }
+        // The history survives a restart: written now, not on every sample.
+        if let Some(h) = self.history.as_mut() {
+            h.save();
         }
         Ok(())
     }
@@ -3772,6 +4058,25 @@ impl Bar {
                         self.close_popup()?;
                         self.open_url(&url);
                     }
+                    popup::Outcome::Slider(i, value) => {
+                        let moved = match &self.popup {
+                            Some(p) => p.set_slider(&self.c, self.root, i, value)?,
+                            None => None,
+                        };
+                        if let Some(s) = moved {
+                            self.slider_send(&s, false);
+                        }
+                    }
+                    popup::Outcome::SliderDone(i) => {
+                        if let Some(s) = self.popup.as_ref().and_then(|p| p.slider(i)) {
+                            self.slider_send(&s, true);
+                        }
+                    }
+                    popup::Outcome::Range(range) => {
+                        if let Some(p) = &self.popup {
+                            p.set_range(&self.c, self.root, range)?;
+                        }
+                    }
                     popup::Outcome::Keep => {}
                 }
                 return Ok(false);
@@ -3820,7 +4125,7 @@ impl Bar {
                 // previous one, round the end.
                 if matches!(e.detail, 4 | 5)
                     && e.event_x >= 0
-                    && self.cfg.bar.modules.iter().any(|m| m == "workspaces")
+                    && self.workspaces_shown()
                     && e.event_x < self.cells * self.workspaces.names.len() as i16
                 {
                     self.close_popup()?;

@@ -78,7 +78,12 @@ icons = false
 tray = false
 popup_timeout_seconds = 0
 CONFIG
-export PATH="$T/bin:$PATH" XDG_CONFIG_HOME="$T/config" XDG_STATE_HOME="$T/state"
+# Hermetic: a NIRUX install on the test machine has a real nirulayout,
+# which the right click below would start instead of the quick list.
+HOST_PATH=$(printf '%s\n' "$PATH" | tr ':' '\n' | while IFS= read -r dir; do
+  [ -n "$dir" ] && [ ! -e "$dir/nirulayout" ] && printf '%s:' "$dir"
+done)
+export PATH="$T/bin:${HOST_PATH%:}" XDG_CONFIG_HOME="$T/config" XDG_STATE_HOME="$T/state"
 export NIRUCTL_LOG="$T/niructl.log" SUB_PIDS="$T/sub.pids" SUB_EVENTS="$T/events" FAKE_DIR="$T"
 export NIRUBAR_TRACE_HITS=1
 : > "$NIRUCTL_LOG"
@@ -174,14 +179,15 @@ sleep 0.3
 x=$(centre mode); click "$x" 1
 sleep 0.5
 grep -q "^mode list --json$" "$NIRUCTL_LOG" || fail "the mode panel did not ask for the mode list"
-xdotool key Up Return
-wait_for 'grep -q "^mode clear$" "$NIRUCTL_LOG"' 3 || fail "Back to normal did not run mode clear"
+# The last row is More… (the launcher's modes view), Default above it.
+xdotool key Up Up Return
+wait_for 'grep -q "^mode clear$" "$NIRUCTL_LOG"' 3 || fail "Default did not run mode clear (an older niructl)"
 sleep 0.3
 x=$(centre mode); click "$x" 1
 sleep 0.5
 xdotool key Down Down Return
 wait_for 'grep -q "^mode set focus --minutes 25$" "$NIRUCTL_LOG"' 3 || fail "a minutes row did not run"
-ok "mode: panel from mode list, Back to normal, minutes"
+ok "mode: panel from mode list, Default, minutes"
 
 # A restarted window manager: the stream ends and comes back.
 first=$(head -n 1 "$SUB_PIDS")

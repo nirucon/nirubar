@@ -17,6 +17,7 @@ use crate::module::{Action, Control};
 use crate::popup::RowStyle;
 
 /// `icon` when the bar draws Nirufont icons, else None.
+#[allow(dead_code)] // for the modules' own rows (bar-menus)
 pub fn icon(icon: char) -> Option<char> {
     crate::nf::usable(icon)
 }
@@ -45,6 +46,7 @@ pub fn labelled(icon: Option<char>, label: &str) -> String {
 
 /// A section header: a dimmed title over a group of rows ("Devices").
 /// It cannot be chosen.
+#[allow(dead_code)] // for the modules' own rows (bar-menus)
 pub fn section_header(title: &str) -> Action {
     Action {
         label: title.to_string(),
@@ -88,6 +90,7 @@ pub fn has_more(actions: &[Action]) -> bool {
 /// One quick-choice row per value (`25%`, `50%` ...): the current value
 /// marked, each row running `cmd_builder(value)` and showing the panel
 /// again with the new state. A value whose command is None is left out.
+#[allow(dead_code)] // for the modules' own rows (bar-menus)
 pub fn preset_rows(
     values: &[u32],
     current: Option<u32>,

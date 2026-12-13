@@ -16,7 +16,9 @@ const MIN_GAP: i64 = 540;
 const KEEP: i64 = 48 * 3600;
 /// 48 h at one sample per 10 min is 288 lines; leave room for restarts.
 const MAX_LINES: usize = 600;
+#[cfg(test)]
 const HOURS: i64 = 24;
+#[cfg(test)]
 const BLOCKS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
 
 pub type Sample = (i64, u8);
@@ -98,8 +100,10 @@ pub fn record(path: &Path, now: i64, percent: u8) -> std::io::Result<bool> {
     Ok(true)
 }
 
-/// One block character per hour for the last 24 hours, oldest first; the
+/// One block character per hour for the last 24 hours, oldest first (the
+/// panel draws its graph now; kept for the tests of the samples); the
 /// last cell is the current hour. An hour without samples is a space.
+#[cfg(test)]
 pub fn graph(samples: &[Sample], now: i64) -> String {
     (0..HOURS)
         .map(|i| {
@@ -117,13 +121,6 @@ pub fn graph(samples: &[Sample], now: i64) -> String {
             BLOCKS[((avg * 7 + 50) / 100).min(7) as usize]
         })
         .collect()
-}
-
-/// The graph line for the panel, or `None` before the first sample.
-pub fn panel_line() -> Option<String> {
-    let at = now();
-    let samples = load(&path(), at);
-    (!samples.is_empty()).then(|| format!("last 24 h: {}", graph(&samples, at)))
 }
 
 /// Start sampling once per process; does nothing on a machine without a

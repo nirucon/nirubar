@@ -45,7 +45,7 @@ fn parse(text: &str) -> Snapshot {
     }
 }
 
-fn query() -> Snapshot {
+pub(crate) fn query() -> Snapshot {
     match crate::probe::run(
         "niructl",
         &["audio", "mic-status"],
