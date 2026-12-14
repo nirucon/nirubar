@@ -249,7 +249,7 @@ position = "top"
 # "wifi" is added automatically after "network" when an adapter exists; set
 # `wifi = false` to hide it. Weather settings live in
 # ~/.config/nirubar/config.toml; see weather.example.toml.
-modules = ["workspaces", "tabs", "dictation", "privacy", "recording", "scratchpad", "layout", "media", "volume", "microphone", "brightness", "display", "remote", "tailscale", "network", "wifi", "bluetooth", "mode", "battery", "updates", "niruxupdate", "restart", "nirusec", "disk", "share", "weather", "clock"]
+modules = ["workspaces", "tabs", "dictation", "privacy", "recording", "scratchpad", "layout", "media", "volume", "microphone", "brightness", "display", "remote", "tailscale", "network", "wifi", "bluetooth", "mode", "dnd", "battery", "updates", "niruxupdate", "restart", "nirusec", "disk", "share", "weather", "clock"]
 # `nirux update` keeps `modules` on the NIRUX default list and order, so every
 # machine looks the same. Set this to false to keep your own list.
 follow_default_modules = true

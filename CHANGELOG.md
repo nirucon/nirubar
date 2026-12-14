@@ -2,6 +2,15 @@
 
 Earlier releases are described in their release notes and commit messages.
 
+## 0.44.2 (2026-12-14)
+
+### Changed
+
+- The `dnd` module (bell or slashed bell; left click toggles Do Not
+  Disturb, right click opens its panel) is in the default `modules` list
+  again, right after `mode`, in the built-in default and in
+  config.example.toml. It stays visible in quiet modes such as focus.
+
 ## 0.44.1 (2026-12-14)
 
 ### Fixed
