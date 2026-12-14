@@ -2,6 +2,14 @@
 
 Earlier releases are described in their release notes and commit messages.
 
+## 0.44.1 (2026-12-14)
+
+### Fixed
+
+- The bar accepts NIRUWM 0.49's `[reopen]` table in the shared
+  `config.toml` (turning off Super+Shift+T, reopen the last closed window)
+  instead of refusing the file.
+
 ## 0.44.0 (2026-12-13)
 
 ### Added

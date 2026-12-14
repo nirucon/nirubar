@@ -69,6 +69,8 @@ pub struct Config {
     pub notices: toml::Value,
     /// NIRUWM-only Scroll columns (`[scroll]`, NIRUWM 0.43.0).
     pub scroll: toml::Value,
+    /// NIRUWM-only reopening of closed windows (`[reopen]`, NIRUWM 0.49.0).
+    pub reopen: toml::Value,
     /// NIRUWM-only desktop modes (`[modes.NAME]` overrides and
     /// `[[modes.custom]]`, NIRUWM 0.47). Accepted opaquely so the shared
     /// file loads; the bar learns the modes from `niructl mode list`.
@@ -372,6 +374,7 @@ impl Default for Config {
             pip: toml::Value::Table(Default::default()),
             notices: toml::Value::Table(Default::default()),
             scroll: toml::Value::Table(Default::default()),
+            reopen: toml::Value::Table(Default::default()),
             modes: toml::Value::Table(Default::default()),
             smart_gaps: true,
             rules: Vec::new(),
@@ -1586,6 +1589,14 @@ mod tests {
             .expect("[scroll] belongs to NIRUWM and must not stop the bar");
         cfg.validate()
             .expect("[scroll] belongs to NIRUWM and must not stop the bar");
+    }
+
+    #[test]
+    fn the_window_manager_reopen_table_is_accepted() {
+        let cfg: Config = toml::from_str("[reopen]\nenabled = false\n")
+            .expect("[reopen] belongs to NIRUWM and must not stop the bar");
+        cfg.validate()
+            .expect("[reopen] belongs to NIRUWM and must not stop the bar");
     }
 
     #[test]
