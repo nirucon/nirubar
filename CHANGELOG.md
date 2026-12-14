@@ -2,6 +2,16 @@
 
 Earlier releases are described in their release notes and commit messages.
 
+## 0.44.3 (2026-12-14)
+
+### Fixed
+
+- The `dnd` module no longer samples NIRUNOTIFY and renders every second:
+  it watches NIRUNOTIFY's state folder (written on every DND change) and
+  renders only when the state changes, with a 30 second safety sample for
+  a notifier that starts or stops and for Dunst. Now that the bell is in
+  the default list, this keeps the idle bar at its old wake-up rate.
+
 ## 0.44.2 (2026-12-14)
 
 ### Changed

@@ -4492,11 +4492,22 @@ fn dnd_cli() -> Option<bool> {
     parse_dnd_status(&String::from_utf8_lossy(&out.stdout))
 }
 
+/// NIRUNOTIFY writes (or, for off, removes) its DND file here on every
+/// change, so a watch on this folder replaces sampling every second.
+fn nirunotify_state_dir() -> std::path::PathBuf {
+    state_dir("nirunotify")
+}
+
 impl Dnd {
     pub fn new(icons: status::Icons) -> Self {
+        // The folder must exist for the watch; NIRUNOTIFY creates it only
+        // when DND first goes on.
+        let _ = std::fs::create_dir_all(nirunotify_state_dir());
         Self {
             icons,
-            sample: Cached::new(std::time::Duration::from_secs(1), notification_dnd),
+            // The watched folder wakes the sampler at once; the slow interval
+            // only catches a notifier that started or stopped, and Dunst.
+            sample: Cached::new(std::time::Duration::from_secs(30), notification_dnd),
         }
     }
 }
@@ -4553,6 +4564,16 @@ impl Module for Dnd {
         rows
     }
     fn controlled(&mut self) {
+        self.sample.kick();
+    }
+    fn refresh(&self) -> Refresh {
+        // The sampler wakes the bar when the state changes.
+        Refresh::OnChange
+    }
+    fn watches(&self) -> Vec<crate::watch::Watch> {
+        vec![crate::watch::Watch::Folder(nirunotify_state_dir())]
+    }
+    fn woken(&mut self) {
         self.sample.kick();
     }
     /// A left click toggles; a right click opens this panel.
