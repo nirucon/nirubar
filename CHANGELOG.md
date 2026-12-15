@@ -2,6 +2,30 @@
 
 Earlier releases are described in their release notes and commit messages.
 
+## 0.46.0 (2026-12-15)
+
+### Added
+
+- New `powerhog` module, in the default list after `dnd`. It stays hidden
+  until the computer runs on battery and one program has cost too much
+  power for a while: over `cpu_percent` of one core (25) or over `wakeups`
+  a second (200) for `sustain_seconds` (30). It shows a small icon and the
+  program's name and leaves after half that time calm. A click lists the
+  costliest programs (name, CPU %, wakeups a second) with System monitor and
+  Power profile; it never ends a program. On AC nothing is sampled:
+  power_supply uevents from the kernel wake it, with a check every two
+  minutes as a safety. On battery /proc is read every `interval_seconds`
+  (10); wake-ups come from the threads' schedstat. Kernel threads and the
+  bar itself never count; `ignore` lists more. Settings in
+  `[bar.powerhog]` (enabled, cpu_percent, wakeups, sustain_seconds,
+  interval_seconds, ignore). tests/powerhog-smoke.sh (CI).
+- The privacy reader's published snapshot (`_NIRUBAR_AUDIO`) names who
+  captures the microphone and cameras (`captures`: kind, app, binary) for
+  NIRUWM 0.51's automatic meeting mode, and the reader also runs without
+  audio modules while that is on. The mode menu shows "auto (call)" for a
+  meeting a call turned on. tests/meeting-pipewire.sh (local) runs against
+  a sandboxed private PipeWire.
+
 ## 0.45.0 (2026-12-15)
 
 ### Added
