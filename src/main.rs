@@ -40,6 +40,7 @@ mod nirux_update;
 mod objects;
 mod popup;
 mod popup_timeout;
+mod powerhog;
 mod powerprofile;
 mod privacy;
 mod probe;
@@ -441,6 +442,8 @@ fn module_priority(name: &str) -> i32 {
         // Empty unless a scratchpad exists; then it is how to reach them.
         "scratchpad" => 75,
         "battery" => 90,
+        // Empty unless a program drains the battery; then it must be seen.
+        "powerhog" => 87,
         // Empty unless a disk is nearly full; then it must stay visible.
         "disk" => 88,
         // Empty unless a drive is attached / a device battery reports.

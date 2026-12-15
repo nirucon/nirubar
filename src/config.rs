@@ -177,6 +177,9 @@ pub struct Bar {
     /// for the session (kept in ~/.local/state/nirubar/workspaces.toml);
     /// these keys are the defaults.
     pub workspaces: WorkspacesView,
+    /// `[bar.powerhog]`: when the `powerhog` module shows a program that
+    /// costs too much power on battery (NIRUBAR 0.46).
+    pub powerhog: PowerHog,
     pub show_date: bool,
     pub show_time: bool,
     pub date_format: String,
@@ -260,6 +263,42 @@ impl Default for WorkspacesView {
                 .iter()
                 .map(|s| s.to_string())
                 .collect(),
+        }
+    }
+}
+
+/// `[bar.powerhog]`. Unknown keys are accepted, so an older or newer file
+/// never stops the bar; out-of-range numbers are clamped.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct PowerHog {
+    /// `false` keeps the module hidden and samples nothing, also while it
+    /// stays in `modules` (which `nirux update` keeps on the default list).
+    pub enabled: bool,
+    /// A program over this share of one CPU core (percent; a program with
+    /// several busy threads can go over 100)...
+    pub cpu_percent: u32,
+    /// ...or over this many wake-ups a second (how often its threads were
+    /// put on a CPU)...
+    pub wakeups: u32,
+    /// ...for this many seconds without a break is shown. It leaves after
+    /// half this time under both.
+    pub sustain_seconds: u32,
+    /// Seconds between two looks at /proc, on battery only (2-60).
+    pub interval_seconds: u32,
+    /// Program names (as `ps -o comm` shows them) never shown.
+    pub ignore: Vec<String>,
+}
+
+impl Default for PowerHog {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            cpu_percent: 25,
+            wakeups: 200,
+            sustain_seconds: 30,
+            interval_seconds: 10,
+            ignore: Vec::new(),
         }
     }
 }
@@ -522,6 +561,7 @@ impl Default for Bar {
                 "bluetooth".into(),
                 "mode".into(),
                 "dnd".into(),
+                "powerhog".into(),
                 "battery".into(),
                 "updates".into(),
                 "niruxupdate".into(),
@@ -535,6 +575,7 @@ impl Default for Bar {
             tags: (1..=10).map(|n| n.to_string()).collect(),
             workspace_layout: None,
             workspaces: WorkspacesView::default(),
+            powerhog: PowerHog::default(),
             microphone_visibility: "always".into(),
             mode_visibility: "always".into(),
             layout_icon: "classic".into(),
@@ -846,6 +887,12 @@ impl Config {
         }
         if !(1..=99).contains(&self.bar.disk_warn) {
             return Err("bar.disk_warn must be between 1 and 99".into());
+        }
+        let hog = &self.bar.powerhog;
+        if hog.cpu_percent == 0 || hog.wakeups == 0 || !(2..=60).contains(&hog.interval_seconds) {
+            eprintln!(
+                "nirubar: bar.powerhog needs cpu_percent and wakeups above 0 and interval_seconds 2-60; out-of-range values are clamped"
+            );
         }
         for line in crate::wsview::check(&self.bar.workspaces) {
             eprintln!("nirubar: {line}");
@@ -2170,6 +2217,7 @@ action = "terminal"
             "bluetooth",
             "mode",
             "dnd",
+            "powerhog",
             "battery",
             "updates",
             "niruxupdate",

@@ -58,6 +58,10 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("tasks", "NIRU and OpenCode task status"),
     ("nirusec", "NIRUSEC firewall state"),
     ("dnd", "Do Not Disturb"),
+    (
+        "powerhog",
+        "On battery: a program that costs too much power; hidden otherwise",
+    ),
     ("notifications", "Notification history"),
     ("disk", "A warning when the disk is nearly full"),
     (

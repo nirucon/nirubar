@@ -249,7 +249,7 @@ position = "top"
 # "wifi" is added automatically after "network" when an adapter exists; set
 # `wifi = false` to hide it. Weather settings live in
 # ~/.config/nirubar/config.toml; see weather.example.toml.
-modules = ["workspaces", "tabs", "dictation", "privacy", "recording", "scratchpad", "layout", "media", "volume", "microphone", "brightness", "display", "remote", "tailscale", "network", "wifi", "bluetooth", "mode", "dnd", "battery", "updates", "niruxupdate", "restart", "nirusec", "disk", "share", "weather", "clock"]
+modules = ["workspaces", "tabs", "dictation", "privacy", "recording", "scratchpad", "layout", "media", "volume", "microphone", "brightness", "display", "remote", "tailscale", "network", "wifi", "bluetooth", "mode", "dnd", "powerhog", "battery", "updates", "niruxupdate", "restart", "nirusec", "disk", "share", "weather", "clock"]
 # `nirux update` keeps `modules` on the NIRUX default list and order, so every
 # machine looks the same. Set this to false to keep your own list.
 follow_default_modules = true
@@ -356,6 +356,20 @@ tray = true
 # [bar.history]
 # enabled = true
 # keep_hours = 24
+
+# The powerhog module stays hidden until, on battery, one program costs far
+# more power than it should: over cpu_percent of one core or over wakeups a
+# second (its threads put on a CPU) for sustain_seconds without a break. It
+# then shows the program's name; a click lists the costliest programs (no
+# kill button). On AC power nothing is sampled. The table needs NIRUBAR
+# 0.46 and NIRUWM 0.51 or later in the shared file.
+# [bar.powerhog]
+# enabled = true
+# cpu_percent = 25        # percent of one CPU core
+# wakeups = 200           # wake-ups a second
+# sustain_seconds = 30    # leaves after half this time calm
+# interval_seconds = 10   # a look at /proc this often, on battery only
+# ignore = []             # program names never shown, e.g. ["reaper"]
 
 # Which workspaces the bar shows and how they look (NIRUBAR 0.45, NIRUWM
 # 0.50, NIRUX 0.15.31). Super+Alt+W cycles show, Super+Alt+Shift+W cycles

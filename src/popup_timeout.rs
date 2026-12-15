@@ -65,6 +65,7 @@ const MODULES: &[&str] = &[
     "weather",
     "notifications",
     "dnd",
+    "powerhog",
     "sun",
     "rootname",
 ];

@@ -815,7 +815,7 @@ pub fn battery() -> Option<Battery> {
 
 /// `/sys/class/power_supply`, or `NIRUBAR_POWER_SUPPLY` for a test tree (a
 /// screenshot of the battery panel on a machine without a battery).
-fn power_supply_dir() -> std::path::PathBuf {
+pub(crate) fn power_supply_dir() -> std::path::PathBuf {
     std::env::var_os("NIRUBAR_POWER_SUPPLY")
         .filter(|dir| !dir.is_empty())
         .map(std::path::PathBuf::from)

@@ -4078,29 +4078,34 @@ impl Module for Pulse {
         }
     }
     fn actions(&mut self) -> Vec<Action> {
-        // NIRUSYS (the NIRUX system monitor extra) is a window of its own.
-        if command_present("nirusys") {
-            return vec![Action::ui(
-                crate::menus::label(crate::nf::ACTIVITY, "System monitor…"),
-                "system-monitor",
-                "nirusys",
-                &[],
-            )];
-        }
-        let Some(tool) = ["btop", "htop", "top"]
-            .into_iter()
-            .find(|t| command_present(t))
-        else {
-            return Vec::new();
-        };
-        vec![Action::from_control(
-            crate::menus::label(crate::nf::ACTIVITY, "System monitor…"),
-            Some(Control::ui(
-                "system-monitor",
-                crate::disk::terminal_command(&self.terminal, tool),
-            )),
-        )]
+        system_monitor_actions(&self.terminal)
     }
+}
+
+/// "System monitor…": NIRUSYS (the NIRUX system monitor extra, a window of
+/// its own), else btop, htop or top in a terminal; nothing without any.
+pub(crate) fn system_monitor_actions(terminal: &[String]) -> Vec<Action> {
+    if command_present("nirusys") {
+        return vec![Action::ui(
+            crate::menus::label(crate::nf::ACTIVITY, "System monitor…"),
+            "system-monitor",
+            "nirusys",
+            &[],
+        )];
+    }
+    let Some(tool) = ["btop", "htop", "top"]
+        .into_iter()
+        .find(|t| command_present(t))
+    else {
+        return Vec::new();
+    };
+    vec![Action::from_control(
+        crate::menus::label(crate::nf::ACTIVITY, "System monitor…"),
+        Some(Control::ui(
+            "system-monitor",
+            crate::disk::terminal_command(terminal, tool),
+        )),
+    )]
 }
 
 /// Laptop backlight level. Hidden automatically on machines without one.
@@ -4735,7 +4740,7 @@ fn now_secs() -> u64 {
         .unwrap_or(0)
 }
 
-fn command_present(program: &str) -> bool {
+pub(crate) fn command_present(program: &str) -> bool {
     std::env::var("PATH")
         .map(|path| {
             path.split(':')
@@ -5011,6 +5016,11 @@ pub fn build(
             "weather" => out.push(Box::new(WeatherModule::new(full, icons))),
             "notifications" => out.push(Box::new(Notifications::new(icons))),
             "dnd" => out.push(Box::new(Dnd::new(icons))),
+            "powerhog" => {
+                let mut hog = crate::powerhog::PowerHogModule::new(&cfg.powerhog, icons);
+                hog.terminal = full.terminal.clone();
+                out.push(Box::new(hog))
+            }
             "sun" => out.push(Box::new(Sun {
                 latitude: full.weather_latitude,
                 longitude: full.weather_longitude,
@@ -5440,6 +5450,7 @@ mod tests {
                         | "weather"
                         | "notifications"
                         | "dnd"
+                        | "powerhog"
                         | "brightness"
                         | "display"
                         | "microphone"
