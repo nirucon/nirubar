@@ -5351,13 +5351,13 @@ mod alert_tests {
 mod tests {
     #[test]
     fn the_meeting_reader_runs_unless_auto_meeting_is_off() {
-        let on: Config = toml::from_str("[bar]\nmodules = [\"clock\"]\n").unwrap();
-        assert!(auto_meeting_wanted(&on));
-        let off: Config = toml::from_str(
+        let on: crate::Config = toml::from_str("[bar]\nmodules = [\"clock\"]\n").unwrap();
+        assert!(crate::auto_meeting_wanted(&on));
+        let off: crate::Config = toml::from_str(
             "[modes.auto_meeting]\nenabled = false\nstart_seconds = 3\napps = [\"teams\"]\n",
         )
         .expect("[modes.auto_meeting] belongs to NIRUWM and must not stop the bar");
-        assert!(!auto_meeting_wanted(&off));
+        assert!(!crate::auto_meeting_wanted(&off));
     }
 
     #[test]
