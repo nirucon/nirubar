@@ -637,6 +637,9 @@ struct Bar {
     title_since: std::time::Instant,
     /// The PipeWire reader election between the bars on this display.
     share: Option<share::Share>,
+    /// Keeps the PipeWire reader running for NIRUWM's automatic meeting
+    /// mode (`[modes.auto_meeting]`) when no audio module does.
+    meeting_hub: Option<std::sync::Arc<crate::privacy::Hub>>,
     /// The actions of the open module panel, row by row.
     panel_actions: Vec<module::Action>,
     /// A module panel to show again (its state changed by an action).
@@ -1045,6 +1048,7 @@ impl Bar {
         cfg.bar.media_icons = Some(av::media_icons(|ch| renderer.has_glyph(ch), cfg.bar.icons));
         // Before the modules exist: a follower must not start pw-dump.
         let share = share::Share::new(&c, s, root, leader);
+        let meeting_hub = auto_meeting_wanted(&cfg).then(crate::privacy::Hub::get);
         // The first window's screen travels into the shared module list:
         // only the per-screen modules (display, layout) need it, and every
         // other window gets its own instances of those.
@@ -1119,6 +1123,7 @@ impl Bar {
             title_shown: None,
             title_since: std::time::Instant::now(),
             share,
+            meeting_hub,
             panel_actions: Vec::new(),
             reopen: None,
             pending_steps: HashMap::new(),
@@ -3947,6 +3952,7 @@ impl Bar {
             name: self.monitor.as_ref().and_then(|m| m.name.clone()),
         };
         self.modules = module::build(&cfg, self.icons, self.layout_text.clone(), screen);
+        self.meeting_hub = auto_meeting_wanted(&cfg).then(crate::privacy::Hub::get);
         let (watcher, polled) = watch_modules(&self.modules, &ws_watches(&cfg.bar));
         self.file_check_every = file_check_every(&watcher);
         self.watcher = watcher;
@@ -5174,6 +5180,17 @@ const DECOR_NONE: popup::Decor = popup::Decor {
     links: Vec::new(),
 };
 
+/// NIRUWM's automatic meeting mode reads who captures the microphone and
+/// the cameras from the bar's PipeWire reader (`_NIRUBAR_AUDIO`); it is on
+/// unless `[modes.auto_meeting] enabled = false`.
+fn auto_meeting_wanted(cfg: &Config) -> bool {
+    cfg.modes
+        .get("auto_meeting")
+        .and_then(|t| t.get("enabled"))
+        .and_then(toml::Value::as_bool)
+        .unwrap_or(true)
+}
+
 fn main() {
     nirukit::app::init("nirubar");
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -5332,6 +5349,17 @@ mod alert_tests {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_meeting_reader_runs_unless_auto_meeting_is_off() {
+        let on: Config = toml::from_str("[bar]\nmodules = [\"clock\"]\n").unwrap();
+        assert!(auto_meeting_wanted(&on));
+        let off: Config = toml::from_str(
+            "[modes.auto_meeting]\nenabled = false\nstart_seconds = 3\napps = [\"teams\"]\n",
+        )
+        .expect("[modes.auto_meeting] belongs to NIRUWM and must not stop the bar");
+        assert!(!auto_meeting_wanted(&off));
+    }
+
     #[test]
     fn title_is_limited_including_the_ellipsis() {
         assert_eq!(super::truncate_title("short", 20), "short");
