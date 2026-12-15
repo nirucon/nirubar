@@ -67,6 +67,26 @@ pub struct Snapshot {
     /// The default input; `None` until the first graph arrived.
     #[serde(default)]
     pub source: Option<Source>,
+    /// Who captures the microphone or a camera, with the names PipeWire
+    /// and /proc give: NIRUWM's automatic meeting mode reads them from the
+    /// published snapshot (`_NIRUBAR_AUDIO`) to tell a call app from a DAW.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub captures: Vec<Capture>,
+}
+
+/// One app capturing the microphone or a camera.
+#[derive(
+    Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+pub struct Capture {
+    /// `microphone` or `camera`.
+    pub kind: String,
+    /// `application.name` (or the process name for a camera device).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub app: String,
+    /// `application.process.binary` (or the process name).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub binary: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -295,6 +315,37 @@ impl Graph {
 
     /// Apps capturing from an audio source right now.
     fn microphone(&self, own_pid: u32) -> Vec<String> {
+        tidy(
+            self.microphone_nodes(own_pid)
+                .into_iter()
+                .map(app_name)
+                .collect(),
+        )
+    }
+
+    /// Who captures the microphone or a camera through PipeWire, for the
+    /// automatic meeting mode.
+    fn captures(&self, own_pid: u32) -> Vec<Capture> {
+        let capture = |kind: &str, node: &Object| Capture {
+            kind: kind.into(),
+            app: node.app.clone(),
+            binary: node.binary.clone(),
+        };
+        let mut out: Vec<Capture> = self
+            .microphone_nodes(own_pid)
+            .into_iter()
+            .map(|node| capture("microphone", node))
+            .collect();
+        out.extend(
+            self.camera_users()
+                .into_iter()
+                .map(|node| capture("camera", node)),
+        );
+        out
+    }
+
+    /// The capture streams linked to a real audio source right now.
+    fn microphone_nodes(&self, own_pid: u32) -> Vec<&Object> {
         let mut apps = Vec::new();
         for (id, node) in &self.objects {
             if node.kind != "Node"
@@ -312,22 +363,28 @@ impl Graph {
             if self.sources_of(*id).any(|source| {
                 source.class.starts_with("Audio/Source") || source.class.starts_with("Audio/Duplex")
             }) {
-                apps.push(app_name(node));
+                apps.push(node);
             }
         }
-        tidy(apps)
+        apps
+    }
+
+    /// The running cameras' consumers (not PipeWire's own).
+    fn camera_users(&self) -> Vec<&Object> {
+        let mut users = Vec::new();
+        for (id, node) in &self.objects {
+            if is_camera(node) && node.state == "running" {
+                users.extend(self.consumers_of(*id).filter(|user| !internal(user)));
+            }
+        }
+        users
     }
 
     /// Apps reading a camera through PipeWire.
     fn camera(&self) -> Vec<String> {
         let mut apps = Vec::new();
         for (id, node) in &self.objects {
-            let camera = node.kind == "Node"
-                && node.class.starts_with("Video/Source")
-                && (matches!(node.device_api.as_str(), "v4l2" | "libcamera")
-                    || node.node_name.starts_with("v4l2_")
-                    || node.node_name.starts_with("libcamera_"));
-            if !camera || node.state != "running" {
+            if !is_camera(node) || node.state != "running" {
                 continue;
             }
             let users: Vec<String> = self
@@ -343,6 +400,15 @@ impl Graph {
         }
         tidy(apps)
     }
+}
+
+/// A camera device node.
+fn is_camera(node: &Object) -> bool {
+    node.kind == "Node"
+        && node.class.starts_with("Video/Source")
+        && (matches!(node.device_api.as_str(), "v4l2" | "libcamera")
+            || node.node_name.starts_with("v4l2_")
+            || node.node_name.starts_with("libcamera_"))
 }
 
 /// Streams PipeWire and WirePlumber create themselves (filter chains, echo
@@ -690,7 +756,16 @@ fn worker(shared: Arc<Mutex<Snapshot>>, stop: i32) {
         }
         let mut camera = graph.camera();
         camera.extend(holders.iter().cloned());
+        let mut captures = graph.captures(own_pid);
+        captures.extend(holders.iter().map(|name| Capture {
+            kind: "camera".into(),
+            app: name.clone(),
+            binary: name.clone(),
+        }));
+        captures.sort();
+        captures.dedup();
         let snapshot = Snapshot {
+            captures,
             microphone: graph.microphone(own_pid),
             camera: tidy(camera),
             audio_known: dump.is_some() && parsed,
@@ -1208,6 +1283,73 @@ mod tests {
     }
 
     #[test]
+    fn captures_name_the_app_and_binary_for_the_meeting_mode() {
+        let g = graph(&[
+            node(
+                40,
+                "Audio/Source",
+                "running",
+                json!({"node.name": "alsa_input.usb"}),
+            ),
+            node(
+                50,
+                "Stream/Input/Audio",
+                "running",
+                json!({"application.name": "Chromium", "application.process.binary": "helium"}),
+            ),
+            link(60, 40, 50),
+            node(
+                51,
+                "Stream/Input/Audio",
+                "running",
+                json!({"application.name": "REAPER", "application.process.binary": "reaper"}),
+            ),
+            link(61, 40, 51),
+            node(
+                71,
+                "Video/Source",
+                "running",
+                json!({"node.name": "v4l2_input.pci-usb", "device.api": "v4l2"}),
+            ),
+            node(
+                80,
+                "Stream/Input/Video",
+                "running",
+                json!({"application.name": "ZOOM VoiceEngine", "application.process.binary": "zoom"}),
+            ),
+            link(90, 71, 80),
+        ]);
+        let mut found = g.captures(1);
+        found.sort();
+        let want = |kind: &str, app: &str, binary: &str| Capture {
+            kind: kind.into(),
+            app: app.into(),
+            binary: binary.into(),
+        };
+        assert_eq!(
+            found,
+            vec![
+                want("camera", "ZOOM VoiceEngine", "zoom"),
+                want("microphone", "Chromium", "helium"),
+                want("microphone", "REAPER", "reaper"),
+            ]
+        );
+        // The published JSON carries them; an empty list is left out, so a
+        // snapshot without captures reads the same in an older bar.
+        let snapshot = Snapshot {
+            captures: found,
+            ..Snapshot::default()
+        };
+        let text = serde_json::to_string(&snapshot).unwrap();
+        assert!(text.contains("\"binary\":\"helium\""), "{text}");
+        let back: Snapshot = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, snapshot);
+        assert!(!serde_json::to_string(&Snapshot::default())
+            .unwrap()
+            .contains("captures"));
+    }
+
+    #[test]
     fn the_json_stream_handles_split_and_consecutive_arrays() {
         let mut stream = JsonStream::default();
         assert!(stream.feed(b"[{\"id\": 1, \"info\"").unwrap().is_empty());
@@ -1333,6 +1475,7 @@ mod tests {
             source: Some(Source::Unavailable(
                 "no default audio device is selected".into(),
             )),
+            captures: vec![],
         };
         let text = serde_json::to_string(&snapshot).unwrap();
         assert_eq!(serde_json::from_str::<Snapshot>(&text).unwrap(), snapshot);

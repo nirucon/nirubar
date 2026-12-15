@@ -361,6 +361,8 @@ pub fn describe_source(source: &str) -> String {
         Some(("auto", reason)) if !reason.is_empty() => {
             let reason = match reason {
                 "reaper" => "REAPER".to_string(),
+                // Meeting mode turned on by a call (NIRUWM 0.51).
+                "call" => "call".to_string(),
                 other => {
                     let mut chars = other.chars();
                     match chars.next() {
@@ -751,6 +753,7 @@ mod tests {
         assert_eq!(m.until, Some(1765300000));
         assert_eq!(describe_source("manual"), "manual");
         assert_eq!(describe_source("auto:camera"), "auto (Camera)");
+        assert_eq!(describe_source("auto:call"), "auto (call)");
         s.apply(
             r#"{"event":"mode","active":"normal","source":"manual","until":null,"available":[]}"#,
         );
