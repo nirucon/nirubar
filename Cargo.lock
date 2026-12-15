@@ -434,7 +434,7 @@ dependencies = [
 
 [[package]]
 name = "nirubar"
-version = "0.44.3"
+version = "0.45.0"
 dependencies = [
  "chrono",
  "futures-lite",
@@ -460,8 +460,8 @@ source = "git+https://github.com/nirucon/nirufont?tag=v0.1.0#5a1d22797073af51c67
 
 [[package]]
 name = "nirukit"
-version = "0.11.0"
-source = "git+https://github.com/nirucon/nirukit?tag=v0.11.0#b83fa55c951c28262b5c44bd6b1d326a21a498d1"
+version = "0.13.0"
+source = "git+https://github.com/nirucon/nirukit?tag=v0.13.0#305b2894459a1a7c43611b2ec615daeb68986aed"
 dependencies = [
  "ab_glyph",
  "libc",

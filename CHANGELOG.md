@@ -2,6 +2,32 @@
 
 Earlier releases are described in their release notes and commit messages.
 
+## 0.45.0 (2026-12-15)
+
+### Added
+
+- `[bar.workspaces] show`: `all` (default), `occupied` (workspaces with
+  windows and the active one), `active` or `none`. A workspace whose window
+  asks for attention is always shown and marked; with `none` it leaves a
+  small mark that leads to it.
+- `[bar.workspaces] style`: `numbers` (default, as before), `retro` (chrome
+  block digits from NIRUKIT's logo look, with a 150 ms eased transition of
+  the active workspace, off with `animate = false`), `icons` (Nirufont,
+  `icons` list), `words` (`words` list) or `roman`. A missing entry in a
+  list shows the number.
+- `nirubar --workspaces [status|show VALUE|style VALUE]` (VALUE may be
+  `next` or `prev`): the session choice, kept in
+  ~/.local/state/nirubar/workspaces.toml for every screen, with an OSD
+  through NIRUNOTIFY. NIRUWM 0.50 binds it to Super+Alt+W and
+  Super+Alt+Shift+W and `niructl bar workspaces`. The bar watches the file.
+- A right click on the workspaces opens a menu with both choices.
+- Workspace cells are as wide as their label needs (at least
+  `cell_width`); clicks and the wheel follow the visible cells.
+
+### Changed
+
+- NIRUKIT 0.13.0 (for the chrome palette).
+
 ## 0.44.3 (2026-12-14)
 
 ### Fixed

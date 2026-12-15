@@ -656,6 +656,58 @@ impl Renderer {
         Ok(())
     }
 
+    /// Put a finished `w` x `h` picture (`0xRRGGBB`, row by row) at
+    /// (`x`, `y`) on the backing pixmap; the part outside it is cut off.
+    #[allow(clippy::too_many_arguments)]
+    pub fn rgb(
+        &self,
+        c: &RustConnection,
+        gc: Gcontext,
+        x: i16,
+        y: i16,
+        w: u16,
+        h: u16,
+        pixels: &[u32],
+    ) -> Result<()> {
+        let (w, h) = (usize::from(w), usize::from(h));
+        if w == 0 || h == 0 || pixels.len() < w * h {
+            return Ok(());
+        }
+        let left = i32::from(x).max(0);
+        let top = i32::from(y).max(0);
+        let right = (i32::from(x) + w as i32).min(i32::from(self.back_width));
+        let bottom = (i32::from(y) + h as i32).min(i32::from(self.height));
+        if right <= left || bottom <= top {
+            return Ok(());
+        }
+        let cols = (right - left) as usize;
+        let mut bytes = Vec::with_capacity(cols * (bottom - top) as usize * 4);
+        for py in top..bottom {
+            let row = (py - i32::from(y)) as usize * w;
+            for px in left..right {
+                let pixel = pixels[row + (px - i32::from(x)) as usize];
+                bytes.extend_from_slice(&if self.image_byte_order == ImageOrder::MSB_FIRST {
+                    pixel.to_be_bytes()
+                } else {
+                    pixel.to_le_bytes()
+                });
+            }
+        }
+        c.put_image(
+            ImageFormat::Z_PIXMAP,
+            self.back,
+            gc,
+            cols as u16,
+            (bottom - top) as u16,
+            left as i16,
+            top as i16,
+            0,
+            self.depth,
+            &bytes,
+        )?;
+        Ok(())
+    }
+
     /// Copy the finished frame to the window in one request.
     ///
     /// A renderer created with `direct` has already drawn on the window.

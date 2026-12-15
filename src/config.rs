@@ -172,6 +172,11 @@ pub struct Bar {
     /// Preset for the workspace labels: 1 numbers, 2 icons, 3 text. Wins over
     /// `tags` when it names a known preset; absent or unknown keeps `tags`.
     pub workspace_layout: Option<u32>,
+    /// `[bar.workspaces]`: which workspaces the module shows and in which
+    /// style (NIRUBAR 0.45). Super+Alt+W and Super+Alt+Shift+W change them
+    /// for the session (kept in ~/.local/state/nirubar/workspaces.toml);
+    /// these keys are the defaults.
+    pub workspaces: WorkspacesView,
     pub show_date: bool,
     pub show_time: bool,
     pub date_format: String,
@@ -216,6 +221,47 @@ pub struct Bar {
     pub volume_icons: Option<crate::av::VolumeIcons>,
     #[serde(skip)]
     pub media_icons: Option<crate::av::MediaIcons>,
+}
+
+/// `[bar.workspaces]`. Unknown keys and values are accepted (an unknown
+/// value warns and behaves as the default), so an older or newer file never
+/// stops the bar.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct WorkspacesView {
+    /// `all` (default), `occupied` (workspaces with windows and the active
+    /// one), `active` (only the active one) or `none` (the module hidden).
+    /// A workspace asking for attention is always shown.
+    pub show: String,
+    /// `numbers` (default: the labels as before, `tags`), `retro` (chrome
+    /// block digits), `icons`, `words` or `roman` (I to X).
+    pub style: String,
+    /// `retro`: the active workspace lights up and grows in 150 ms. `false`
+    /// changes at once.
+    pub animate: bool,
+    /// `icons`: one Nirufont icon name (or a glyph) per workspace. Missing
+    /// or unknown entries show the number.
+    pub icons: Vec<String>,
+    /// `words`: one short word per workspace; missing entries show the number.
+    pub words: Vec<String>,
+}
+
+impl Default for WorkspacesView {
+    fn default() -> Self {
+        Self {
+            show: "all".into(),
+            style: "numbers".into(),
+            animate: true,
+            icons: crate::wsview::DEFAULT_ICONS
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
+            words: crate::wsview::DEFAULT_WORDS
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
+        }
+    }
 }
 
 /// `[bar.contextual]`: true (the default) shows a module only while it has
@@ -488,6 +534,7 @@ impl Default for Bar {
             ],
             tags: (1..=10).map(|n| n.to_string()).collect(),
             workspace_layout: None,
+            workspaces: WorkspacesView::default(),
             microphone_visibility: "always".into(),
             mode_visibility: "always".into(),
             layout_icon: "classic".into(),
@@ -799,6 +846,9 @@ impl Config {
         }
         if !(1..=99).contains(&self.bar.disk_warn) {
             return Err("bar.disk_warn must be between 1 and 99".into());
+        }
+        for line in crate::wsview::check(&self.bar.workspaces) {
+            eprintln!("nirubar: {line}");
         }
         if !matches!(self.bar.mode_visibility.as_str(), "always" | "active") {
             eprintln!(

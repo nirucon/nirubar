@@ -357,6 +357,27 @@ tray = true
 # enabled = true
 # keep_hours = 24
 
+# Which workspaces the bar shows and how they look (NIRUBAR 0.45, NIRUWM
+# 0.50, NIRUX 0.15.31). Super+Alt+W cycles show, Super+Alt+Shift+W cycles
+# style; the right click menu on the workspaces and
+# `niructl bar workspaces show|style VALUE` choose directly. That choice is
+# kept in ~/.local/state/nirubar/workspaces.toml for every screen until this
+# table says something else. A workspace whose window asks for attention is
+# always shown (a small mark with show = "none"); desktop modes still hide
+# the workspaces as before.
+#   show   all, occupied (with windows, and the active one), active, none
+#   style  numbers (the tags above), retro (chrome block digits), icons,
+#          words, roman (I to X)
+#   icons  Nirufont icon names or role names (web, ai, terminal, teams,
+#          outlook, mail, chat, filemanager, code, music) or one glyph
+#   words  short words; a missing or empty entry shows the number
+# [bar.workspaces]
+# show = "all"
+# style = "numbers"
+# animate = true     # retro: the active digit lights up and grows in 150 ms
+# icons = ["web", "ai", "ai", "ai", "terminal", "teams", "outlook", "mail", "chat", "filemanager"]
+# words = ["w", "ai1", "ai2", "ai3", "term", "twrk", "mwrk", "mail", "chat", "fm"]
+
 # ── Key bindings ────────────────────────────────────────────────────────────
 # Mouse: hold Super and drag with button 1 to move a window (a tiled window
 # becomes floating), or button 3 to resize it from the nearest corner.

@@ -385,6 +385,8 @@ pub struct Workspaces {
     pub urgent_colour: u32,
     /// First global EWMH desktop owned by this monitor.
     pub offset: u32,
+    /// The `retro` style's transition of the active workspace.
+    pub anim: crate::retro_ws::Anim,
 }
 
 impl Workspaces {
@@ -410,6 +412,7 @@ impl Workspaces {
             scratch_urgent: false,
             urgent_colour: 0,
             offset: 0,
+            anim: Default::default(),
         }
     }
 

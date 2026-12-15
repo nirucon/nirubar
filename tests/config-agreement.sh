@@ -119,3 +119,21 @@ EOF
 "$BINDIR/nirubar" --check-config >/tmp/agree-bar.out 2>&1 ||
   { cat /tmp/agree-bar.out; fail "nirubar refuses a window-manager section"; }
 ok "the bar accepts every section the window manager knows"
+
+# NIRUBAR 0.45's workspace view, a table inside [bar] that NIRUWM must
+# accept too, with a key a later NIRUBAR might add.
+cat >>"$XDG_CONFIG_HOME/niruwm/config.toml" <<'EOF2'
+
+[bar.workspaces]
+show = "occupied"
+style = "retro"
+animate = false
+icons = ["web", "ai", "terminal", "\uf0ac"]
+words = ["w", "ai1"]
+future_key = 1
+EOF2
+"$BINDIR/nirubar" --check-config >/tmp/agree-bar.out 2>&1 ||
+  { cat /tmp/agree-bar.out; fail "nirubar refuses [bar.workspaces]"; }
+"$BINDIR/niruwm" --check-config >/tmp/agree-wm.out 2>&1 ||
+  { cat /tmp/agree-wm.out; fail "niruwm refuses [bar.workspaces]"; }
+ok "[bar.workspaces] is accepted by both"

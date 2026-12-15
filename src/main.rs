@@ -49,6 +49,7 @@ mod reminder;
 mod remote;
 mod render;
 mod restart;
+mod retro_ws;
 mod rt;
 mod scratchpad;
 mod scroll;
@@ -67,6 +68,7 @@ mod watch;
 mod weather;
 mod widgets;
 mod wmstate;
+mod wsview;
 
 use config::{Config, Result, Theme};
 use libc::{poll, pollfd as PollFd, read as libc_read, write as libc_write};
@@ -482,6 +484,8 @@ fn tray_belongs_here(monitor: Option<&str>, primary: Option<&str>) -> bool {
 
 /// Popup module id for an SNI menu, distinct from overflow (`usize::MAX`).
 const SNI_MENU: usize = usize::MAX - 1;
+/// Popup module id for the workspaces module's menu (show and style).
+const WS_MENU: usize = usize::MAX - 2;
 
 /// One clickable SNI icon in the last composed frame.
 struct SniHit {
@@ -517,13 +521,37 @@ fn file_check_every(watcher: &watch::Watcher) -> Option<std::time::Duration> {
 /// One watcher for everything the modules asked to be woken for, and for
 /// each module whether it must be rendered every second anyway (a watch it
 /// needs could not be set up).
-fn watch_modules(modules: &[Box<dyn module::Module>]) -> (watch::Watcher, Vec<bool>) {
+fn watch_modules(
+    modules: &[Box<dyn module::Module>],
+    extra: &[watch::Watch],
+) -> (watch::Watcher, Vec<bool>) {
     let wanted: Vec<Vec<watch::Watch>> = modules.iter().map(|m| m.watches()).collect();
-    let all: Vec<watch::Watch> = wanted.iter().flatten().cloned().collect();
+    let mut all: Vec<watch::Watch> = wanted.iter().flatten().cloned().collect();
+    all.extend(extra.iter().cloned());
     let watcher = watch::Watcher::new(&all);
     let coverage = watcher.coverage();
     let polled = wanted.iter().map(|w| !coverage.covers(w)).collect();
     (watcher, polled)
+}
+
+/// The workspace view's state folder, watched while the bar shows
+/// workspaces: `niructl bar workspaces` (Super+Alt+W) reaches every bar.
+fn ws_watches(bar: &config::Bar) -> Vec<watch::Watch> {
+    if bar.modules.iter().any(|m| m == "workspaces") {
+        vec![watch::Watch::Folder(wsview::state_folder())]
+    } else {
+        Vec::new()
+    }
+}
+
+/// One workspace cell of the last layout: workspace `ws`, `x` and width.
+/// `marker` is the small attention mark `show = "none"` leaves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct WsCell {
+    ws: usize,
+    x: i16,
+    w: i16,
+    marker: bool,
 }
 
 struct Bar {
@@ -568,6 +596,15 @@ struct Bar {
     modules: Vec<Box<dyn Module>>,
     layout_text: Arc<Mutex<String>>,
     workspaces: Workspaces,
+    /// The workspace view now: `[bar.workspaces]` with the session choice.
+    ws_show: wsview::Show,
+    ws_style: wsview::Style,
+    /// The session choice as last read, to see when it changed.
+    ws_state: wsview::State,
+    /// The `retro` style's pictures.
+    retro_cache: retro_ws::Cache,
+    /// `NIRUBAR_WS_TRACE`: log each frame of a workspace transition.
+    ws_trace: bool,
     /// True when the running WM published `_NIRUWM_MONITORS`.
     monitor_managed: bool,
     /// Selection that makes this bar unique for its monitor.
@@ -1017,11 +1054,13 @@ impl Bar {
             states[0].layout_text.clone(),
             states[0].screen(),
         );
-        let (watcher, polled) = watch_modules(&modules);
+        let (watcher, polled) = watch_modules(&modules, &ws_watches(&cfg.bar));
         for state in states.iter_mut().skip(1) {
             state.screen_modules = screen_modules(&modules, icons, state);
         }
         let cells = cfg.bar.cell_width as i16;
+        let ws_state = wsview::State::load();
+        let (ws_show, ws_style) = wsview::effective(&cfg.bar.workspaces, &ws_state);
         let mut states = states.into_iter();
         let first = states.next().ok_or("no bar window")?;
         let mut parked: Vec<Option<OutputState>> = vec![None];
@@ -1066,6 +1105,11 @@ impl Bar {
             monitor_managed: false,
             selection: first.selection,
             workspaces: first.workspaces,
+            ws_show,
+            ws_style,
+            ws_state,
+            retro_cache: retro_ws::Cache::default(),
+            ws_trace: std::env::var_os("NIRUBAR_WS_TRACE").is_some(),
             placed: Vec::new(),
             overflow: None,
             hidden: Vec::new(),
@@ -1774,6 +1818,12 @@ impl Bar {
             }
         }
         self.workspaces.update(offset, active, names, occupied);
+        let animate = self.ws_style == wsview::Style::Retro && self.cfg.bar.workspaces.animate;
+        let count = self.workspaces.names.len();
+        let active = self.workspaces.active as usize;
+        self.workspaces
+            .anim
+            .retarget(count, active, animate, std::time::Instant::now());
 
         // NIRUWM 0.19.0 lists the windows that asked for attention. Each bar
         // marks the cells of its own screen; a scratchpad (desktop
@@ -1911,81 +1961,21 @@ impl Bar {
         self.sni_hits.clear();
 
         // Workspaces are cells, drawn first on the left.
-        let cell = self.cells;
         let show_workspaces = self.workspaces_shown();
-        if show_workspaces {
-            for i in 0..self.workspaces.names.len() {
-                let x = (i as i16) * cell;
-                let active = i == self.workspaces.active as usize;
-                if active {
-                    self.renderer.fill(
-                        &self.c,
-                        self.gc,
-                        Rectangle {
-                            x,
-                            y: 0,
-                            width: cell as u16,
-                            height: self.height,
-                        },
-                        border,
-                    )?;
-                }
-                let urgent = self.workspaces.urgent.get(i).copied().unwrap_or(false);
-                if urgent {
-                    // A window here asked for attention: the whole cell in
-                    // the theme's attention colour, the label in the bar's
-                    // background so it reads on it.
-                    self.renderer.fill(
-                        &self.c,
-                        self.gc,
-                        Rectangle {
-                            x,
-                            y: 0,
-                            width: cell as u16,
-                            height: self.height,
-                        },
-                        self.workspaces.urgent_colour,
-                    )?;
-                }
-                let (colour, cell_bg) = if urgent {
-                    (bg, self.workspaces.urgent_colour)
-                } else if active {
-                    (fg, border)
-                } else if self.workspaces.occupied.get(i).copied().unwrap_or(false) {
-                    (fg, bg)
-                } else {
-                    (muted, bg)
-                };
-                // Old Font Awesome labels get their Nirufont icon, and a
-                // Nirufont icon the font lacks its old glyph.
-                let label = crate::nf::workspace_label(&self.workspaces.names[i]);
-                let text_x = x + (cell - self.renderer.width(&label)) / 2;
-                self.renderer
-                    .text(&self.c, self.gc, text_x, &label, colour, cell_bg, x + cell)?;
-                if !active && !urgent && self.workspaces.occupied.get(i).copied().unwrap_or(false) {
-                    let dot = 3;
-                    self.renderer.fill(
-                        &self.c,
-                        self.gc,
-                        Rectangle {
-                            x: x + (cell - dot) / 2,
-                            y: self.height as i16 - 4,
-                            width: dot as u16,
-                            height: 2,
-                        },
-                        accent,
-                    )?;
-                }
-            }
-        }
+        let ws_cells = if show_workspaces {
+            self.ws_cells()
+        } else {
+            Vec::new()
+        };
+        self.draw_workspaces(&ws_cells, bg, fg, muted, border, accent)?;
 
         // A scratchpad that asks for attention, when the bar has no
         // scratchpad module to show it: a line under the workspace cells.
+        let block = ws_cells.last().map_or(0, |c| c.x + c.w);
         if show_workspaces
             && self.workspaces.scratch_urgent
             && !self.cfg.bar.modules.iter().any(|m| m == "scratchpad")
         {
-            let block = self.cells * self.workspaces.names.len() as i16;
             self.renderer.fill(
                 &self.c,
                 self.gc,
@@ -2012,11 +2002,7 @@ impl Bar {
             sni_width.saturating_add(tray_width)
         };
         let right_edge = i16::try_from(self.width).unwrap_or(i16::MAX) - 10;
-        let workspace_width = if show_workspaces {
-            self.cells * self.workspaces.names.len() as i16
-        } else {
-            0
-        };
+        let workspace_width = block;
         let mut texts: Vec<(usize, String)> = Vec::new();
         let mut tints: Vec<module::Tint> = Vec::new();
         let mut marks: Vec<Option<crate::av::MediaIcons>> = Vec::new();
@@ -2262,6 +2248,12 @@ impl Bar {
             }
             for t in &self.tab_slots {
                 line.push_str(&format!(" tab{}@{}+{}", t.index, t.x, t.width));
+            }
+            // Workspace cells by number (1-based); `wsmark` for the mark
+            // `show = "none"` leaves for a workspace asking for attention.
+            for c in &ws_cells {
+                let name = if c.marker { "wsmark" } else { "ws" };
+                line.push_str(&format!(" {name}{}@{}+{}", c.ws + 1, c.x, c.w));
             }
             eprintln!("{line}");
         }
@@ -2679,8 +2671,19 @@ impl Bar {
         // modules fit and whether the overflow indicator exists. SNI identity,
         // status, title and icon bytes take part so a tray change is painted
         // on the next idle tick.
+        // The workspace view, and each frame of a running transition.
+        let now = std::time::Instant::now();
+        let ws = format!(
+            "{}:{}:{:?}",
+            self.ws_show.name(),
+            self.ws_style.name(),
+            self.workspaces
+                .anim
+                .running(now)
+                .then(|| self.workspaces.anim.levels(now))
+        );
         format!(
-            "{width}:{tray_width}:{sni_key}:{tag}:{occupied:?}:{urgent:?}:{modules:?}:{progress:?}:{title}:{tabs:?}:{mode:?}",
+            "{width}:{tray_width}:{sni_key}:{tag}:{occupied:?}:{urgent:?}:{ws}:{modules:?}:{progress:?}:{title}:{tabs:?}:{mode:?}",
             width = self.width,
             mode = self.bar_mode
         )
@@ -3082,12 +3085,9 @@ impl Bar {
     /// With a panel open, the same module toggles it and any other spot
     /// closes it; a click on a different module then opens that one.
     fn click(&mut self, x: i16) -> Result<()> {
-        if self.workspaces_shown() && x < self.cells * self.workspaces.names.len() as i16 {
+        if let Some(cell) = self.ws_cell_at(x) {
             self.close_popup()?;
-            let tag = (x / self.cells)
-                .clamp(0, self.workspaces.names.len().saturating_sub(1) as i16)
-                as u32;
-            return self.select_workspace(tag);
+            return self.select_workspace(cell.ws as u32);
         }
         if let Some(overflow) = self.overflow {
             if overflow.contains(x) {
@@ -3419,6 +3419,276 @@ impl Bar {
         self.cfg.bar.modules.iter().any(|m| m == "workspaces") && !self.mode_hides("workspaces")
     }
 
+    /// The label of workspace `i` in the current style.
+    fn ws_label(&self, i: usize) -> wsview::Label {
+        let name = self
+            .workspaces
+            .names
+            .get(i)
+            .map(|n| crate::nf::workspace_label(n))
+            .unwrap_or_default();
+        wsview::label(self.ws_style, i, &name, &self.cfg.bar.workspaces, |c| {
+            crate::nf::usable(c).or_else(|| {
+                crate::nf::legacy_for(c).filter(|old| crate::render::drawable(&old.to_string()))
+            })
+        })
+    }
+
+    /// Where the workspace cells go in this frame: the ones `show` keeps
+    /// (with every workspace asking for attention), each at least
+    /// `cell_width` and wide enough for its label.
+    fn ws_cells(&self) -> Vec<WsCell> {
+        let count = self.workspaces.names.len();
+        let active = self.workspaces.active as usize;
+        let shown = wsview::visible(
+            self.ws_show,
+            count,
+            active,
+            &self.workspaces.occupied,
+            &self.workspaces.urgent,
+        );
+        if self.ws_show == wsview::Show::None {
+            // Hidden, but a window asking for attention leaves a small mark
+            // that leads to it.
+            return shown
+                .first()
+                .map(|&ws| WsCell {
+                    ws,
+                    x: 0,
+                    w: (self.renderer.advance + 6).max(10),
+                    marker: true,
+                })
+                .into_iter()
+                .collect();
+        }
+        let (big, _) = retro_ws::block_sizes(self.height);
+        let mut x = 0;
+        shown
+            .into_iter()
+            .map(|ws| {
+                let need = match self.ws_label(ws) {
+                    wsview::Label::Text(t) => self.renderer.width(&t) + 12,
+                    wsview::Label::Retro(t) => {
+                        retro_ws::size(&retro_ws::Glyph::new(&t), big).0 as i16 + 8
+                    }
+                };
+                let w = self.cells.max(need);
+                let cell = WsCell {
+                    ws,
+                    x,
+                    w,
+                    marker: false,
+                };
+                x += w;
+                cell
+            })
+            .collect()
+    }
+
+    /// The cell under `x`, if any.
+    fn ws_cell_at(&self, x: i16) -> Option<WsCell> {
+        if !self.workspaces_shown() || x < 0 {
+            return None;
+        }
+        self.ws_cells()
+            .into_iter()
+            .find(|c| x >= c.x && x < c.x + c.w)
+    }
+
+    /// Paint the workspace cells.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_workspaces(
+        &mut self,
+        cells: &[WsCell],
+        bg: u32,
+        fg: u32,
+        muted: u32,
+        border: u32,
+        accent: u32,
+    ) -> Result<()> {
+        let now = std::time::Instant::now();
+        let levels = self.workspaces.anim.levels(now);
+        let (big, small) = retro_ws::block_sizes(self.height);
+        let pal = nirukit::chrome::Pal::new(bg, fg, accent);
+        let urgent_colour = self.workspaces.urgent_colour;
+        for cell in cells {
+            let (i, x, w) = (cell.ws, cell.x, cell.w);
+            let full = Rectangle {
+                x,
+                y: 0,
+                width: w as u16,
+                height: self.height,
+            };
+            let urgent = self.workspaces.urgent.get(i).copied().unwrap_or(false);
+            let occupied = self.workspaces.occupied.get(i).copied().unwrap_or(false);
+            let active = i == self.workspaces.active as usize;
+            if cell.marker {
+                // `show = "none"`: a small mark in the attention colour.
+                self.renderer.fill(&self.c, self.gc, full, urgent_colour)?;
+                let tx = x + (w - self.renderer.width("!")) / 2;
+                self.renderer
+                    .text(&self.c, self.gc, tx, "!", bg, urgent_colour, x + w)?;
+                continue;
+            }
+            let label = self.ws_label(i);
+            let retro = matches!(label, wsview::Label::Retro(_));
+            if urgent {
+                // A window here asked for attention: the whole cell in the
+                // theme's attention colour, the label in the bar's
+                // background so it reads on it.
+                self.renderer.fill(&self.c, self.gc, full, urgent_colour)?;
+            } else if active && !retro {
+                self.renderer.fill(&self.c, self.gc, full, border)?;
+            }
+            match label {
+                wsview::Label::Text(text) => {
+                    let (colour, cell_bg) = if urgent {
+                        (bg, urgent_colour)
+                    } else if active {
+                        (fg, border)
+                    } else if occupied {
+                        (fg, bg)
+                    } else {
+                        (muted, bg)
+                    };
+                    let text_x = x + (w - self.renderer.width(&text)) / 2;
+                    self.renderer
+                        .text(&self.c, self.gc, text_x, &text, colour, cell_bg, x + w)?;
+                }
+                wsview::Label::Retro(text) => {
+                    let light = if urgent {
+                        1.0
+                    } else {
+                        levels
+                            .get(i)
+                            .copied()
+                            .unwrap_or(if active { 1.0 } else { 0.0 })
+                    };
+                    let look = retro_ws::Look {
+                        block: if urgent {
+                            big
+                        } else {
+                            small + (big - small) * light
+                        },
+                        light,
+                        dim: if occupied { 0.38 } else { 0.66 },
+                        flat: urgent.then_some(bg),
+                    };
+                    let ground = if urgent { urgent_colour } else { bg };
+                    let h = i32::from(self.height);
+                    let picture = self
+                        .retro_cache
+                        .get(&text, &pal, look, ground, i32::from(w), h);
+                    self.renderer
+                        .rgb(&self.c, self.gc, x, 0, w as u16, self.height, &picture)?;
+                }
+            }
+            if !active && !urgent && occupied {
+                let dot = 3;
+                self.renderer.fill(
+                    &self.c,
+                    self.gc,
+                    Rectangle {
+                        x: x + (w - dot) / 2,
+                        y: self.height as i16 - 4,
+                        width: dot as u16,
+                        height: 2,
+                    },
+                    accent,
+                )?;
+            }
+        }
+        if self.ws_trace && self.workspaces.anim.running(now) {
+            eprintln!(
+                "nirubar: ws-frame {} {:?}",
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_micros())
+                    .unwrap_or(0),
+                levels
+            );
+        }
+        Ok(())
+    }
+
+    /// Read the session choice again (the state folder changed) and redraw
+    /// when the view changed.
+    fn reload_ws_view(&mut self) {
+        let state = wsview::State::load();
+        let (show, style) = wsview::effective(&self.cfg.bar.workspaces, &state);
+        self.ws_state = state;
+        if (show, style) != (self.ws_show, self.ws_style) {
+            self.ws_show = show;
+            self.ws_style = style;
+            self.retro_cache = retro_ws::Cache::default();
+            self.invalidate_all(false);
+        }
+    }
+
+    /// Right click on the workspaces: choose what they show and their style.
+    fn open_ws_menu(&mut self, left: i16) -> Result<()> {
+        if !self.cfg.bar.popups {
+            return Ok(());
+        }
+        if let Some(open) = &self.popup {
+            if open.module == WS_MENU {
+                return self.close_popup();
+            }
+        }
+        self.close_popup()?;
+        let mut actions = vec![menu::section_header("Show (Super+Alt+W)")];
+        for show in wsview::Show::ALL {
+            actions.push(module::Action::run(
+                menu::choice(None, show == self.ws_show, show.label()),
+                "workspaces-view",
+                "nirubar",
+                &["--workspaces", "show", show.name()],
+            ));
+        }
+        actions.push(menu::section_header("Style (Super+Alt+Shift+W)"));
+        for style in wsview::Style::ALL {
+            actions.push(module::Action::run(
+                menu::choice(None, style == self.ws_style, style.label()),
+                "workspaces-view",
+                "nirubar",
+                &["--workspaces", "style", style.name()],
+            ));
+        }
+        let rows: Vec<popup::ActionRow> = actions
+            .iter()
+            .map(|a| popup::ActionRow {
+                label: a.label.clone(),
+                enabled: a.control.is_some(),
+                separator: a.style == popup::RowStyle::Separator,
+                header: a.style == popup::RowStyle::Header,
+            })
+            .collect();
+        self.panel_actions = actions;
+        self.popup = Some(popup::Popup::open(
+            &self.c,
+            self.root,
+            &self.theme,
+            self.height,
+            self.cfg.font_size,
+            self.cfg.font_path.as_deref(),
+            WS_MENU,
+            self.bar_x,
+            self.bar_y,
+            self.width,
+            self.edge.bottom(),
+            self.win,
+            left,
+            "Workspaces",
+            &[],
+            &rows,
+            false,
+            self.cfg.popup_timeout("workspaces"),
+            &DECOR_NONE,
+            Vec::new(),
+        )?);
+        Ok(())
+    }
+
     /// The module texts as the bar shows them: the mode's bar hides some,
     /// contextual modules show only while relevant (and linger a moment),
     /// and a module that is not contextual shows its idle icon.
@@ -3677,7 +3947,7 @@ impl Bar {
             name: self.monitor.as_ref().and_then(|m| m.name.clone()),
         };
         self.modules = module::build(&cfg, self.icons, self.layout_text.clone(), screen);
-        let (watcher, polled) = watch_modules(&self.modules);
+        let (watcher, polled) = watch_modules(&self.modules, &ws_watches(&cfg.bar));
         self.file_check_every = file_check_every(&watcher);
         self.watcher = watcher;
         self.polled = polled;
@@ -3701,6 +3971,7 @@ impl Bar {
                 .then(|| history::History::start(cfg.bar.history.keep_hours));
         }
         self.cfg = cfg;
+        self.reload_ws_view();
         self.invalidate_all(true);
         self.select(back);
         self.start_events();
@@ -3764,6 +4035,7 @@ impl Bar {
                 None => {
                     let back = self.cur;
                     let (mut reopen, mut popup, mut live) = (false, false, false);
+                    let mut frame_due: Option<std::time::Instant> = None;
                     for index in 0..self.outputs() {
                         self.select(index);
                         if self.popup.as_ref().map(|p| p.expired()).unwrap_or(false) {
@@ -3775,6 +4047,10 @@ impl Bar {
                         reopen |= self.reopen.is_some();
                         popup |= self.popup.is_some();
                         live |= self.popup.as_ref().is_some_and(popup::Popup::live);
+                        if let Some(at) = self.workspaces.anim.next_frame(std::time::Instant::now())
+                        {
+                            frame_due = Some(frame_due.map_or(at, |d| d.min(at)));
+                        }
                     }
                     self.select(back);
                     self.flush_sliders();
@@ -3818,7 +4094,11 @@ impl Bar {
                     let moving = self.modules.iter().enumerate().any(|(i, m)| {
                         m.scrolling() && self.rendered.get(i).is_some_and(|t| !t.is_empty())
                     });
-                    let timeout = if !self.pending_steps.is_empty() || self.pending_tab.is_some() {
+                    let timeout = if let Some(at) = frame_due {
+                        // The retro workspace transition: its next frame
+                        // (about 60 a second for 150 ms), then back to sleep.
+                        millis_until(now, at).min(idle)
+                    } else if !self.pending_steps.is_empty() || self.pending_tab.is_some() {
                         40.min(idle)
                     } else if live {
                         (level::EVERY.as_millis() as i32).min(idle)
@@ -3840,6 +4120,7 @@ impl Bar {
                     );
                     let mut source_changed = drain_updates(update_fd);
                     if self.watcher.changed(readable) {
+                        self.reload_ws_view();
                         // A watched file, device or network changed: let
                         // samplers look again, re-read calendar files, and
                         // render everything.
@@ -4149,11 +4430,7 @@ impl Bar {
                 }
                 // The wheel over the workspaces moves to the next or the
                 // previous one, round the end.
-                if matches!(e.detail, 4 | 5)
-                    && e.event_x >= 0
-                    && self.workspaces_shown()
-                    && e.event_x < self.cells * self.workspaces.names.len() as i16
-                {
+                if matches!(e.detail, 4 | 5) && self.ws_cell_at(e.event_x).is_some() {
                     self.close_popup()?;
                     let n = self.workspaces.names.len().max(1) as u32;
                     let next = if e.detail == 4 {
@@ -4163,6 +4440,13 @@ impl Bar {
                     };
                     self.select_workspace(next)?;
                     return Ok(false);
+                }
+                // A right click on the workspaces: what they show and how.
+                if e.detail == 3 {
+                    if let Some(cell) = self.ws_cell_at(e.event_x) {
+                        self.open_ws_menu(cell.x)?;
+                        return Ok(false);
+                    }
                 }
                 // A module whose left click is an action shows its
                 // panel on a right click, toggled like a left-click panel.
@@ -4940,6 +5224,9 @@ fn main() {
                 std::process::exit(1)
             }
         }
+    }
+    if arg == "--workspaces" {
+        std::process::exit(wsview::cli(&args[1..]));
     }
     if arg == "--toggle-title" {
         if args.len() != 1 {

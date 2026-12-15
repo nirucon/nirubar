@@ -97,7 +97,8 @@ every module:
 - **Right click** and **scroll** perform the quick actions (play/pause, mute,
   volume, next profile). Scrolling the volume never goes past 100 % and
   unmutes on the way up; fast wheel clicks are added up, never dropped.
-- **Scroll over the workspaces** moves to the next or previous one.
+- **Scroll over the workspaces** moves to the next or previous one; a
+  **right click** on them chooses which workspaces are shown and their style.
 - **Middle click** opens the keyboard-first detail view where one exists; on
   a tray icon it is the icon's secondary action.
 - One panel is open at a time; Escape or a click elsewhere closes it.
@@ -162,6 +163,8 @@ nirubar --settings                   # position, title, icons, date, time, tray,
 nirubar --set position bottom        # change one of them
 nirubar --timer start                # also status, pause, toggle, reset, set MINUTES
 nirubar --drives eject               # also list, open
+nirubar --workspaces show next       # all, occupied, active, none, next, prev
+nirubar --workspaces style retro     # numbers, retro, icons, words, roman, next, prev
 niructl restart-bar      # restart all bars
 niructl bar top|bottom|hide|show|toggle
 ```
@@ -172,6 +175,35 @@ the session reloads at once (`niructl config undo` goes back). A list arranged
 this way is your own: `follow_default_modules` becomes `false`, so `nirux
 update` keeps it. NIRULAUNCHER's Bar view (`nirulauncher --bar`, also under
 NIRUX Settings) does the same with the keyboard.
+
+### Workspaces: which and how
+
+Two settings decide the workspaces module, one for every screen (each screen
+keeps its own workspaces):
+
+- **show**: `all` (default), `occupied` (workspaces with windows and the
+  active one, even when it is empty), `active` (only the active one) or
+  `none` (the module is hidden). **Super+Alt+W** cycles them.
+- **style**: `numbers` (default, the labels as before), `retro` (block
+  digits in the chrome of the NIRUX logo: polished metal over the theme's
+  accent; the active workspace lights up and grows in 150 ms while the one
+  before fades down), `icons` (Nirufont icons: web, AI, terminal, a video
+  call for meetings, a calendar for the work mail and calendar, mail, chat,
+  files), `words` (w, ai1, ai2, ai3, term, twrk, mwrk, mail, chat, fm) or
+  `roman` (I to X). **Super+Alt+Shift+W** cycles them.
+
+Each change shows a short OSD (NIRUNOTIFY) and is kept in
+`~/.local/state/nirubar/workspaces.toml` across restarts and logins.
+`[bar.workspaces]` sets the defaults (see config.example.toml), and once it
+says something else, it wins again. `niructl bar workspaces show|style VALUE`
+and the right click menu choose directly; NIRUSETTINGS edits the defaults and
+the icon and word lists.
+
+A workspace whose window asks for attention is always shown and marked, in
+every style; with `none` it leaves a small mark that leads to it. Desktop
+modes (strict focus and the others) hide the workspaces as before, whatever
+these say. Clicks and the wheel work in every style. The retro transition
+redraws only while it runs (about ten frames) and adds no timer at rest.
 
 ## Configuration
 
