@@ -1,5 +1,5 @@
-//! The `powerhog` module: hidden normally, shown on battery while one
-//! program costs far more power than it should.
+//! The `powerhog` module: hidden normally, a red icon on battery while one
+//! program really costs too much power.
 //!
 //! On AC power nothing is sampled at all: the module waits for a
 //! `power_supply` uevent (plugging in or out), with a slow safety look every
@@ -7,13 +7,26 @@
 //! each process's CPU time (`/proc/PID/stat`, all threads) and how often
 //! its threads were put on a CPU (`/proc/PID/task/*/schedstat`), which is
 //! what keeps a CPU from sleeping. A sample costs about 2 ms per 500
-//! threads. A process over the CPU or the
-//! wake-up threshold for `sustain_seconds` appears on the bar with its name;
-//! it leaves once it has stayed under both for half that time (or exits),
-//! so a short burst never flickers in and out.
+//! threads.
+//!
+//! The decision is per process, on averages over a long window (default
+//! 120 s): a process is shown once it has been watched for the whole window
+//! and its average is at least `cpu_percent` of a core (default 80) or
+//! `wakeups` a second (default 2000). That is a runaway tab, a stuck build
+//! or a spinning helper. A browser's normal load is spread over many
+//! processes (renderers, GPU, network), each well under that and in short
+//! bursts, so it never qualifies; summing them per program would make every
+//! browser a hog. A shown process stays at least `min_shown_seconds` and
+//! until its average falls under `clear_percent` (hysteresis), then needs a
+//! fresh full window over the threshold to come back: no flicker.
 //!
 //! Kernel threads and the bar itself are left out, and `ignore` names more.
-//! The panel lists the top programs; it never kills anything.
+//! The bar shows only an icon; the panel lists the top programs; it never
+//! kills anything.
+//!
+//! While sampling, the costs per program name are added up per day in
+//! `$XDG_STATE_HOME/nirux/power/YYYY-MM-DD.tsv` for `nirux report week`
+//! (see [`Daily`]): program names and numbers only.
 
 use crate::config::PowerHog as Settings;
 use crate::module::{Action, Module, Refresh, Side, Tint};
@@ -199,15 +212,59 @@ pub fn long_name(root: &Path, pid: u32, short: &str) -> String {
     }
 }
 
+/// One process's recent samples: (seconds, CPU percent, wake-ups/s).
+#[derive(Default)]
+struct History {
+    samples: std::collections::VecDeque<(f64, f32, f32)>,
+    seconds: f64,
+}
+
+impl History {
+    fn push(&mut self, dt: f64, cpu: f32, wakeups: f32, window: f64) {
+        self.samples.push_back((dt, cpu, wakeups));
+        self.seconds += dt;
+        // Keep just enough to cover the window.
+        while let Some(&(old, _, _)) = self.samples.front() {
+            if self.seconds - old >= window - 1e-6 {
+                self.seconds -= old;
+                self.samples.pop_front();
+            } else {
+                break;
+            }
+        }
+    }
+
+    /// Average CPU percent and wake-ups/s over what is kept.
+    fn average(&self) -> (f32, f32) {
+        if self.seconds <= 0.0 {
+            return (0.0, 0.0);
+        }
+        let (c, w) = self
+            .samples
+            .iter()
+            .fold((0.0, 0.0), |(c, w), (dt, cpu, wk)| {
+                (c + dt * f64::from(*cpu), w + dt * f64::from(*wk))
+            });
+        ((c / self.seconds) as f32, (w / self.seconds) as f32)
+    }
+
+    /// Watched for (nearly) the whole window.
+    fn covers(&self, window: f64, interval: f64) -> bool {
+        self.seconds + interval / 2.0 >= window
+    }
+}
+
 /// The hog decision from one sample to the next.
 #[derive(Default)]
 pub struct Tracker {
     /// Per pid: the last ticks and switches.
     last: HashMap<u32, (u64, u64)>,
-    /// Per pid: seconds it has been over a threshold without a break.
-    over: HashMap<u32, f64>,
-    /// The pid on the bar and the seconds it has been under both since.
+    /// Per pid: the samples of the window.
+    history: HashMap<u32, History>,
+    /// The pid on the bar and the seconds it has been shown.
     shown: Option<(u32, f64)>,
+    /// What each process cost since the last sample (for [`Daily`]).
+    pub sample: Vec<Row>,
 }
 
 impl Tracker {
@@ -220,8 +277,10 @@ impl Tracker {
     /// a second.
     pub fn update(&mut self, procs: &[Proc], dt: f64, hz: f64, cfg: &Settings) -> Report {
         let dt = dt.max(0.001);
+        let window = f64::from(cfg.window());
+        let interval = f64::from(cfg.interval_seconds.clamp(2, 60)).min(window);
         let first = self.last.is_empty();
-        let mut rows = Vec::new();
+        let mut sample = Vec::new();
         let mut seen = HashMap::with_capacity(procs.len());
         for p in procs {
             seen.insert(p.pid, (p.ticks, p.switches));
@@ -230,7 +289,7 @@ impl Tracker {
             };
             let cpu = p.ticks.saturating_sub(ticks) as f64 / hz / dt * 100.0;
             let wakeups = p.switches.saturating_sub(sw) as f64 / dt;
-            rows.push(Row {
+            sample.push(Row {
                 pid: p.pid,
                 name: p.name.clone(),
                 cpu: cpu as f32,
@@ -238,42 +297,72 @@ impl Tracker {
             });
         }
         self.last = seen;
+        self.sample = sample;
         if first {
             return Report::default();
         }
-        let ignored = |name: &str| cfg.ignore.iter().any(|i| i == name);
-        let score = |r: &Row| {
-            (r.cpu / cfg.cpu_percent.max(1) as f32).max(r.wakeups / cfg.wakeups.max(1) as f32)
-        };
-        let over = |r: &Row| {
-            r.cpu >= cfg.cpu_percent.max(1) as f32 || r.wakeups >= cfg.wakeups.max(1) as f32
-        };
-        let mut next_over = HashMap::new();
-        for r in &rows {
-            if over(r) && !ignored(&r.name) {
-                let before = self.over.get(&r.pid).copied().unwrap_or(0.0);
-                next_over.insert(r.pid, before + dt);
-            }
+        // Exited processes leave their history behind.
+        self.history.retain(|pid, _| self.last.contains_key(pid));
+        for r in &self.sample {
+            self.history
+                .entry(r.pid)
+                .or_default()
+                .push(dt, r.cpu, r.wakeups, window);
         }
-        self.over = next_over;
+        let ignored = |name: &str| cfg.ignore.iter().any(|i| i == name);
+        let show_cpu = cfg.cpu_percent.max(1) as f32;
+        let show_wk = cfg.wakeups as f32;
+        let ratio = cfg.clear() as f32 / show_cpu;
+        // Rows with the window averages, worst first.
+        let mut rows: Vec<Row> = self
+            .sample
+            .iter()
+            .map(|r| {
+                let (cpu, wakeups) = self
+                    .history
+                    .get(&r.pid)
+                    .map_or((0.0, 0.0), History::average);
+                Row {
+                    cpu,
+                    wakeups,
+                    ..r.clone()
+                }
+            })
+            .collect();
+        let score = |r: &Row| {
+            let w = if show_wk > 0.0 {
+                r.wakeups / show_wk
+            } else {
+                0.0
+            };
+            (r.cpu / show_cpu).max(w)
+        };
         rows.sort_by(|a, b| score(b).total_cmp(&score(a)));
-        let sustain = f64::from(cfg.sustain_seconds);
-        // Keep the shown program until it has calmed down for half the
-        // sustain time, or exited.
-        if let Some((pid, calm)) = self.shown {
+        if let Some((pid, age)) = self.shown {
+            let age = age + dt;
             match rows.iter().find(|r| r.pid == pid) {
                 None => self.shown = None,
-                Some(r) if over(r) => self.shown = Some((pid, 0.0)),
+                Some(r) if age < f64::from(cfg.min_shown_seconds) || score(r) >= ratio => {
+                    self.shown = Some((pid, age));
+                }
                 Some(_) => {
-                    let calm = calm + dt;
-                    self.shown = (calm < (sustain / 2.0).max(dt)).then_some((pid, calm));
+                    // Calm again: it must earn a whole new window to return.
+                    self.history.remove(&pid);
+                    self.shown = None;
                 }
             }
         }
         if self.shown.is_none() {
             self.shown = rows
                 .iter()
-                .find(|r| self.over.get(&r.pid).is_some_and(|s| *s >= sustain))
+                .find(|r| {
+                    !ignored(&r.name)
+                        && score(r) >= 1.0
+                        && self
+                            .history
+                            .get(&r.pid)
+                            .is_some_and(|h| h.covers(window, interval))
+                })
                 .map(|r| (r.pid, 0.0));
         }
         let shown = self
@@ -283,6 +372,207 @@ impl Tracker {
         rows.truncate(TOP_ROWS);
         Report { shown, top: rows }
     }
+}
+
+/// Day totals per program for the weekly report: CPU seconds, wake-ups and
+/// seconds sampled, kept in `$XDG_STATE_HOME/nirux/power/YYYY-MM-DD.tsv`
+/// (local date). Written atomically at most every ten minutes, when the
+/// machine goes back to AC and when the bar ends; files older than 15 days
+/// are removed. With several bars (one per monitor) only the one holding
+/// the folder's lock writes.
+pub struct Daily {
+    dir: PathBuf,
+    day: String,
+    rows: HashMap<String, (f64, f64, f64)>,
+    dirty: bool,
+    written: Option<Instant>,
+    lock: Option<std::fs::File>,
+    /// Long names already looked up, per pid.
+    names: HashMap<u32, String>,
+}
+
+/// Rewrite the day file at most this often.
+const DAILY_EVERY: Duration = Duration::from_secs(600);
+/// Day files kept.
+const DAILY_KEEP_DAYS: i64 = 15;
+
+impl Daily {
+    pub fn new(dir: PathBuf) -> Self {
+        Self {
+            dir,
+            day: String::new(),
+            rows: HashMap::new(),
+            dirty: false,
+            written: None,
+            lock: None,
+            names: HashMap::new(),
+        }
+    }
+
+    /// `$XDG_STATE_HOME/nirux/power`.
+    pub fn default_dir() -> PathBuf {
+        std::env::var_os("XDG_STATE_HOME")
+            .filter(|d| !d.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/state")
+            })
+            .join("nirux/power")
+    }
+
+    fn file(&self, day: &str) -> PathBuf {
+        self.dir.join(format!("{day}.tsv"))
+    }
+
+    /// Hold the folder's lock (only one bar writes).
+    fn owner(&mut self) -> bool {
+        if self.lock.is_some() {
+            return true;
+        }
+        if std::fs::create_dir_all(&self.dir).is_err() {
+            return false;
+        }
+        let Ok(f) = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(self.dir.join(".lock"))
+        else {
+            return false;
+        };
+        use std::os::unix::io::AsRawFd;
+        // SAFETY: flock on a file descriptor we own.
+        if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+            return false;
+        }
+        self.lock = Some(f);
+        // Another bar may have written today already: continue its totals.
+        self.day.clear();
+        true
+    }
+
+    /// Parse a day file.
+    pub fn parse(text: &str) -> HashMap<String, (f64, f64, f64)> {
+        let mut out = HashMap::new();
+        for line in text.lines() {
+            if line.starts_with('#') {
+                continue;
+            }
+            let f: Vec<&str> = line.split('\t').collect();
+            if f.len() != 4 || f[0].is_empty() {
+                continue;
+            }
+            let n = |i: usize| f[i].parse::<f64>().unwrap_or(0.0);
+            out.insert(f[0].to_string(), (n(1), n(2), n(3)));
+        }
+        out
+    }
+
+    /// The text of a day file, costliest first.
+    pub fn render(rows: &HashMap<String, (f64, f64, f64)>) -> String {
+        let mut list: Vec<_> = rows.iter().collect();
+        list.sort_by(|a, b| b.1 .0.total_cmp(&a.1 .0).then(a.0.cmp(b.0)));
+        let mut out = String::from("# program\tcpu_seconds\twakeups\tsampled_seconds\n");
+        for (name, (cpu, wk, secs)) in list {
+            out.push_str(&format!("{name}\t{cpu:.1}\t{wk:.0}\t{secs:.0}\n"));
+        }
+        out
+    }
+
+    /// Add one sample taken `dt` seconds after the last, on `day`.
+    pub fn add(&mut self, day: &str, sample: &[Row], dt: f64, root: &Path) {
+        if !self.owner() {
+            return;
+        }
+        if self.day != day {
+            self.flush();
+            self.day = day.to_string();
+            self.rows = std::fs::read_to_string(self.file(day))
+                .map(|t| Self::parse(&t))
+                .unwrap_or_default();
+        }
+        let live: std::collections::HashSet<u32> = sample.iter().map(|r| r.pid).collect();
+        self.names.retain(|pid, _| live.contains(pid));
+        for r in sample {
+            if r.cpu <= 0.0 && r.wakeups <= 0.0 {
+                continue;
+            }
+            let name = self
+                .names
+                .entry(r.pid)
+                .or_insert_with(|| clean_name(&long_name(root, r.pid, &r.name)))
+                .clone();
+            if name.is_empty() {
+                continue;
+            }
+            let e = self.rows.entry(name).or_insert((0.0, 0.0, 0.0));
+            e.0 += f64::from(r.cpu) / 100.0 * dt;
+            e.1 += f64::from(r.wakeups) * dt;
+            e.2 += dt;
+            self.dirty = true;
+        }
+        if self.written.is_none_or(|t| t.elapsed() >= DAILY_EVERY) {
+            self.flush();
+        }
+    }
+
+    /// Write the day file now when something changed.
+    pub fn flush(&mut self) {
+        if !self.dirty || self.day.is_empty() || self.lock.is_none() {
+            return;
+        }
+        let path = self.file(&self.day);
+        let tmp = self.dir.join(format!(".{}.tmp", self.day));
+        if std::fs::write(&tmp, Self::render(&self.rows)).is_ok()
+            && std::fs::rename(&tmp, &path).is_ok()
+        {
+            self.dirty = false;
+            self.written = Some(Instant::now());
+        }
+        self.prune();
+    }
+
+    /// Remove day files older than 15 days.
+    fn prune(&self) {
+        let Ok(today) = chrono::NaiveDate::parse_from_str(&self.day, "%Y-%m-%d") else {
+            return;
+        };
+        let Ok(entries) = std::fs::read_dir(&self.dir) else {
+            return;
+        };
+        for e in entries.flatten() {
+            let name = e.file_name();
+            let Some(stem) = name.to_str().and_then(|n| n.strip_suffix(".tsv")) else {
+                continue;
+            };
+            if let Ok(d) = chrono::NaiveDate::parse_from_str(stem, "%Y-%m-%d") {
+                if (today - d).num_days() > DAILY_KEEP_DAYS {
+                    let _ = std::fs::remove_file(e.path());
+                }
+            }
+        }
+    }
+}
+
+impl Drop for Daily {
+    fn drop(&mut self) {
+        self.flush();
+    }
+}
+
+/// A program name safe for a TSV row: no tabs, newlines or other control
+/// characters.
+fn clean_name(name: &str) -> String {
+    name.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+/// Today's local date, `YYYY-MM-DD`.
+fn local_day() -> String {
+    chrono::Local::now().format("%Y-%m-%d").to_string()
 }
 
 struct Shared {
@@ -366,6 +656,7 @@ fn run(shared: &(Mutex<Shared>, Condvar), cfg: &Settings, supply: &Path) {
         AC_SAFETY
     };
     let mut tracker = Tracker::default();
+    let mut daily = Daily::new(Daily::default_dir());
     let mut last: Option<Instant> = None;
     loop {
         let battery = cfg.enabled && on_battery(supply);
@@ -381,6 +672,9 @@ fn run(shared: &(Mutex<Shared>, Condvar), cfg: &Settings, supply: &Path) {
                 let procs = read_procs(&root, own);
                 let dt = since.map_or(0.0, |s| s.as_secs_f64());
                 let mut report = tracker.update(&procs, dt, hz, cfg);
+                if dt > 0.0 {
+                    daily.add(&local_day(), &tracker.sample, dt, &root);
+                }
                 if let Some(shown) = report.shown.as_mut() {
                     shown.name = long_name(&root, shown.pid, &shown.name);
                 }
@@ -393,6 +687,7 @@ fn run(shared: &(Mutex<Shared>, Condvar), cfg: &Settings, supply: &Path) {
             }
         } else {
             tracker.reset();
+            daily.flush();
             last = None;
             wait = ac_wait;
             Some(Report::default())
@@ -449,10 +744,8 @@ impl Module for PowerHogModule {
     }
     fn render(&mut self) -> String {
         match self.sampler.report().shown {
-            Some(r) => {
-                let name: String = r.name.chars().take(16).collect();
-                format!("{} {name}", self.icons.cpu)
-            }
+            // Only the icon: the panel names the program.
+            Some(_) => self.icons.cpu.to_string(),
             None => String::new(),
         }
     }
@@ -468,9 +761,19 @@ impl Module for PowerHogModule {
         ];
         lines.extend(report.top.iter().map(line));
         lines.push(String::new());
+        if let Some(r) = &report.shown {
+            lines.push(format!("Red now: {}", r.name));
+        }
+        let wk = if self.cfg.wakeups > 0 {
+            format!(" or {} wakeups/s", self.cfg.wakeups)
+        } else {
+            String::new()
+        };
         lines.push(format!(
-            "shown above {} % CPU or {} wakeups/s for {} s",
-            self.cfg.cpu_percent, self.cfg.wakeups, self.cfg.sustain_seconds
+            "averages over {} s; shown at {} % CPU{wk}, gone under {} %",
+            self.cfg.window(),
+            self.cfg.cpu_percent,
+            self.cfg.clear()
         ));
         Some(("Power hogs".into(), lines))
     }
@@ -597,61 +900,148 @@ mod tests {
         assert_eq!(long_name(r, 999, "gone"), "gone");
     }
 
-    #[test]
-    fn a_hog_appears_only_after_the_sustain_time_and_leaves_calmly() {
-        let c = cfg();
-        let mut t = Tracker::default();
-        let hz = 100.0;
-        let mut ticks = 0u64;
-        // First sample: a baseline only.
-        assert_eq!(
-            t.update(&[p(7, "spin", 0, 0)], 0.0, hz, &c),
-            Report::default()
-        );
-        let mut shown_at = None;
-        for step in 1..=12 {
-            ticks += 5 * 100; // 100 % of a core over 5 s
-            let r = t.update(&[p(7, "spin", ticks, 0), p(8, "calm", 1, 1)], 5.0, hz, &c);
-            assert!((r.top[0].cpu - 100.0).abs() < 0.1);
-            if r.shown.is_some() && shown_at.is_none() {
-                shown_at = Some(step * 5);
-            }
+    /// Feed `secs` seconds in 10 s samples; `load(t)` gives each process's
+    /// (pid, name, CPU percent, wake-ups/s) at time t. Returns, per sample,
+    /// the shown program's name.
+    fn run_load(
+        t: &mut Tracker,
+        state: &mut HashMap<u32, (u64, u64)>,
+        start: u32,
+        secs: u32,
+        c: &Settings,
+        load: impl Fn(u32) -> Vec<(u32, &'static str, u64, u64)>,
+    ) -> Vec<Option<String>> {
+        let mut out = Vec::new();
+        let mut now = start;
+        while now < start + secs {
+            let procs: Vec<Proc> = load(now)
+                .into_iter()
+                .map(|(pid, name, cpu, wk)| {
+                    let e = state.entry(pid).or_insert((0, 0));
+                    e.0 += cpu * 10; // ticks at 100 Hz over 10 s
+                    e.1 += wk * 10;
+                    p(pid, name, e.0, e.1)
+                })
+                .collect();
+            let dt = if t.last.is_empty() { 0.0 } else { 10.0 };
+            out.push(t.update(&procs, dt, 100.0, c).shown.map(|r| r.name));
+            now += 10;
         }
-        assert_eq!(shown_at, Some(c.sustain_seconds as i32));
-        // Calm again: it stays for half the sustain time, then goes.
-        let mut gone_after = None;
-        for step in 1..=12 {
-            let r = t.update(&[p(7, "spin", ticks, 0)], 5.0, hz, &c);
-            if r.shown.is_none() && gone_after.is_none() {
-                gone_after = Some(step * 5);
-            }
+        out
+    }
+
+    /// A browser at work: twelve renderers between 10 and 40 % with a burst
+    /// to 150 % one sample in six, a GPU process at 1500 wake-ups/s with
+    /// bursts to 3000, a network process at 400/s.
+    fn browser(now: u32) -> Vec<(u32, &'static str, u64, u64)> {
+        let mut v = Vec::new();
+        for i in 0..12u32 {
+            let base = 10 + u64::from(i % 4) * 10;
+            let burst = (now / 10 + i) % 6 == 0;
+            v.push((1000 + i, "helium", if burst { 150 } else { base }, 300));
         }
-        assert_eq!(gone_after, Some((c.sustain_seconds / 2) as i32));
+        let gpu_burst = (now / 10) % 6 == 3;
+        v.push((990, "helium", 25, if gpu_burst { 3000 } else { 1500 }));
+        v.push((991, "helium", 5, 400));
+        v
     }
 
     #[test]
-    fn wakeups_alone_make_a_hog_and_a_short_burst_does_not() {
+    fn a_browser_at_work_never_shows() {
         let c = cfg();
         let mut t = Tracker::default();
-        t.update(&[p(9, "timer", 0, 0)], 0.0, 100.0, &c);
-        let mut sw = 0;
-        let mut last = Report::default();
-        for _ in 0..(c.sustain_seconds / 5) {
-            sw += 5 * 1000;
-            last = t.update(&[p(9, "timer", 1, sw)], 5.0, 100.0, &c);
-        }
-        assert_eq!(last.shown.unwrap().name, "timer");
-        // A burst of 10 s, then quiet: never shown.
+        let mut st = HashMap::new();
+        let shown = run_load(&mut t, &mut st, 0, 3600, &c, browser);
+        assert!(shown.iter().all(Option::is_none), "{shown:?}");
+        // NIRUBAR 0.46's thresholds (25 %, 200 wake-ups/s, 30 s) lit up for
+        // the same load: that is what the owner saw on niruxwork.
+        let old = Settings {
+            cpu_percent: 25,
+            wakeups: 200,
+            window_seconds: Some(30),
+            ..cfg()
+        };
         let mut t = Tracker::default();
-        t.update(&[p(9, "burst", 0, 0)], 0.0, 100.0, &c);
-        t.update(&[p(9, "burst", 500, 0)], 5.0, 100.0, &c);
-        t.update(&[p(9, "burst", 1000, 0)], 5.0, 100.0, &c);
-        for _ in 0..10 {
-            assert!(t
-                .update(&[p(9, "burst", 1000, 0)], 5.0, 100.0, &c)
-                .shown
-                .is_none());
-        }
+        let mut st = HashMap::new();
+        let shown = run_load(&mut t, &mut st, 0, 600, &old, browser);
+        assert!(shown.iter().any(Option::is_some));
+    }
+
+    #[test]
+    fn a_hog_appears_after_the_window_and_leaves_calmly() {
+        let c = cfg();
+        let mut t = Tracker::default();
+        let mut st = HashMap::new();
+        let load = |now: u32| {
+            let mut v = browser(now);
+            // One tab runs away from t=0 to t=600.
+            v.push((7, "spin", if now < 600 { 100 } else { 0 }, 40));
+            v
+        };
+        let shown = run_load(&mut t, &mut st, 0, 1200, &c, load);
+        let first = shown.iter().position(Option::is_some).unwrap();
+        // Shown once it has been watched for (nearly) the whole window.
+        assert_eq!(first * 10, 120, "{shown:?}");
+        assert_eq!(shown[first].as_deref(), Some("spin"));
+        let last = shown.iter().rposition(Option::is_some).unwrap();
+        // Calm from 600: the average falls under 50 % after 60 s.
+        assert_eq!(last * 10, 650, "{shown:?}");
+        // Never off and on again in between.
+        assert!(shown[first..=last].iter().all(Option::is_some));
+        assert!(shown[last + 1..].iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn hovering_around_the_threshold_does_not_flicker() {
+        let c = cfg();
+        let mut t = Tracker::default();
+        let mut st = HashMap::new();
+        // 95 % for two minutes, then swinging between 35 and 95 % (average
+        // 65: under the show threshold, over the clear one).
+        let load = |now: u32| {
+            let cpu = if now < 120 || (now / 10) % 2 == 0 {
+                95
+            } else {
+                35
+            };
+            vec![(5, "encoder", cpu, 10)]
+        };
+        let shown = run_load(&mut t, &mut st, 0, 1800, &c, load);
+        let changes = shown
+            .windows(2)
+            .filter(|w| w[0].is_some() != w[1].is_some())
+            .count();
+        assert_eq!(changes, 1, "{shown:?}");
+        // The same swing from a calm start never shows at all.
+        let mut t = Tracker::default();
+        let mut st = HashMap::new();
+        let load = |now: u32| vec![(5, "encoder", if (now / 10) % 2 == 0 { 95 } else { 35 }, 10)];
+        let shown = run_load(&mut t, &mut st, 0, 1800, &c, load);
+        assert!(shown.iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn steady_wakeups_make_a_hog_unless_turned_off_and_a_burst_does_not() {
+        let c = cfg();
+        let mut t = Tracker::default();
+        let mut st = HashMap::new();
+        let shown = run_load(&mut t, &mut st, 0, 300, &c, |_| vec![(9, "timer", 1, 5000)]);
+        assert_eq!(shown.last().unwrap().as_deref(), Some("timer"));
+        let mut off = cfg();
+        off.wakeups = 0;
+        let mut t = Tracker::default();
+        let mut st = HashMap::new();
+        let shown = run_load(&mut t, &mut st, 0, 300, &off, |_| {
+            vec![(9, "timer", 1, 5000)]
+        });
+        assert!(shown.iter().all(Option::is_none));
+        // A 30 s burst at full speed, then quiet: never shown.
+        let mut t = Tracker::default();
+        let mut st = HashMap::new();
+        let shown = run_load(&mut t, &mut st, 0, 600, &c, |now| {
+            vec![(9, "burst", if now < 30 { 100 } else { 0 }, 0)]
+        });
+        assert!(shown.iter().all(Option::is_none));
     }
 
     #[test]
@@ -659,23 +1049,78 @@ mod tests {
         let mut c = cfg();
         c.ignore = vec!["reaper".into()];
         let mut t = Tracker::default();
-        t.update(&[p(1, "reaper", 0, 0), p(2, "spin", 0, 0)], 0.0, 100.0, &c);
-        let mut ticks = 0;
-        let mut r = Report::default();
-        for _ in 0..12 {
-            ticks += 500;
-            r = t.update(
-                &[p(1, "reaper", ticks, 0), p(2, "spin", ticks, 0)],
-                5.0,
-                100.0,
-                &c,
-            );
-        }
-        assert_eq!(r.shown.as_ref().unwrap().name, "spin");
-        assert!(r.top.iter().all(|row| row.name != "reaper"));
+        let mut st = HashMap::new();
+        let shown = run_load(&mut t, &mut st, 0, 200, &c, |_| {
+            vec![(1, "reaper", 400, 0), (2, "spin", 100, 0)]
+        });
+        assert_eq!(shown.last().unwrap().as_deref(), Some("spin"));
         // spin exits.
-        let r = t.update(&[p(1, "reaper", ticks + 500, 0)], 5.0, 100.0, &c);
+        let r = t.update(&[p(1, "reaper", 99_999, 0)], 10.0, 100.0, &c);
         assert!(r.shown.is_none());
+        assert!(r.top.iter().all(|row| row.name != "reaper"));
+    }
+
+    #[test]
+    fn the_window_comes_from_the_new_key_or_the_old_one() {
+        let mut c = cfg();
+        assert_eq!(c.window(), 120);
+        c.sustain_seconds = Some(30);
+        assert_eq!(c.window(), 60);
+        c.window_seconds = Some(300);
+        assert_eq!(c.window(), 300);
+        c.window_seconds = Some(5000);
+        assert_eq!(c.window(), 900);
+        assert_eq!(c.clear(), 50);
+        c.clear_percent = 95;
+        assert_eq!(c.clear(), 79);
+    }
+
+    #[test]
+    fn day_totals_are_written_read_back_and_pruned() {
+        let d = Scratch::new("daily");
+        let dir = d.path().join("power");
+        let rows = |cpu| {
+            vec![
+                Row {
+                    pid: 1,
+                    name: "helium".into(),
+                    cpu,
+                    wakeups: 100.0,
+                },
+                Row {
+                    pid: 2,
+                    name: "idle".into(),
+                    cpu: 0.0,
+                    wakeups: 0.0,
+                },
+            ]
+        };
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("2026-11-01.tsv"), "# old\n").unwrap();
+        std::fs::write(dir.join("2026-12-10.tsv"), "# kept\n").unwrap();
+        {
+            let mut a = Daily::new(dir.clone());
+            a.add("2026-12-16", &rows(50.0), 10.0, d.path());
+            // A second bar does not write.
+            let mut b = Daily::new(dir.clone());
+            b.add("2026-12-16", &rows(100.0), 10.0, d.path());
+            b.flush();
+            a.add("2026-12-16", &rows(50.0), 10.0, d.path());
+        }
+        let text = std::fs::read_to_string(dir.join("2026-12-16.tsv")).unwrap();
+        assert_eq!(
+            text,
+            "# program\tcpu_seconds\twakeups\tsampled_seconds\nhelium\t10.0\t2000\t20\n"
+        );
+        assert!(!dir.join("2026-11-01.tsv").exists());
+        assert!(dir.join("2026-12-10.tsv").exists());
+        // A new bar continues the day's totals.
+        let mut c = Daily::new(dir.clone());
+        c.add("2026-12-16", &rows(100.0), 10.0, d.path());
+        c.flush();
+        let back = Daily::parse(&std::fs::read_to_string(dir.join("2026-12-16.tsv")).unwrap());
+        assert_eq!(back.get("helium"), Some(&(20.0, 3000.0, 30.0)));
+        assert_eq!(clean_name("a\tb\n"), "a b");
     }
 
     #[test]

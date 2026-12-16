@@ -1,7 +1,7 @@
 #!/bin/sh
 # Run under xvfb-run. The powerhog module with a fake battery
 # (NIRUBAR_POWER_SUPPLY) and a busy loop of our own: hidden on AC, shown on
-# battery once the loop has been busy for sustain_seconds, a panel listing
+# battery once the loop has been busy for window_seconds, a panel listing
 # it, hidden again on AC. Optional second argument: a folder for the
 # screenshots (shown state, open panel).
 # Its own process group: whatever it starts ends with it (tests/pgroup.sh).
@@ -79,7 +79,8 @@ modules = ["workspaces", "powerhog", "battery", "clock"]
 tray = false
 popup_timeout_seconds = 0
 [bar.powerhog]
-sustain_seconds = 4
+window_seconds = 4
+min_shown_seconds = 0
 interval_seconds = 2
 EOF
 "$BIN" > "$T/bar.log" 2>&1 & BAR=$!
@@ -97,7 +98,7 @@ if shown; then echo 'FAIL powerhog shown on AC'; cat "$T/bar.log"; exit 1; fi
 echo 'OK   hidden on AC power'
 
 # Unplugged: no uevent comes from a fake tree, so with NIRUBAR_POWER_SUPPLY
-# set the sampler looks at it every interval also on AC. Wait for sustain
+# set the sampler looks at it every interval also on AC. Wait for the window
 # (4 s) plus a few samples.
 ac 0
 i=0

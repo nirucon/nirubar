@@ -2,6 +2,39 @@
 
 Earlier releases are described in their release notes and commit messages.
 
+## 0.47.0 (2026-12-16)
+
+### Changed
+
+- `powerhog` is much calmer: a browser at work no longer lights it up. It
+  now decides on averages over a long window per process: a process is
+  shown only after it has been watched for the whole `window_seconds` (120)
+  and its average is at least `cpu_percent` of one core (80, was 25) or
+  `wakeups` a second (2000, was 200; 0 turns this test off). A browser
+  spreads its work over many processes, each well under that and in short
+  bursts, so it never qualifies, while a runaway tab or a stuck program
+  does. Hysteresis: a shown process stays at least `min_shown_seconds` (60)
+  and until its average falls under `clear_percent` (50), then needs a
+  whole new window to come back, so the icon never flickers.
+- The bar shows only the red icon, no program name. A click opens the same
+  panel as before, now with the window averages, the program that turned it
+  red and the thresholds in use.
+- New keys in `[bar.powerhog]`: `window_seconds`, `clear_percent`,
+  `min_shown_seconds`. The old `sustain_seconds` is still read: without
+  `window_seconds` it becomes the window (at least 60 s).
+
+### Added
+
+- Day totals for the weekly report (`nirux report week`): while the
+  sampler runs on battery, CPU seconds, wake-ups and seconds sampled per
+  program name are added up in
+  `$XDG_STATE_HOME/nirux/power/YYYY-MM-DD.tsv` (local date; header
+  `# program, cpu_seconds, wakeups, sampled_seconds`, tab separated),
+  rewritten at most every ten minutes, when AC comes back and when the bar
+  ends. Files older than 15 days are removed. Only program names and
+  numbers, never window titles or arguments. With one bar per monitor only
+  one (holding the folder's lock) writes.
+
 ## 0.46.0 (2026-12-15)
 
 ### Added

@@ -269,36 +269,71 @@ impl Default for WorkspacesView {
 
 /// `[bar.powerhog]`. Unknown keys are accepted, so an older or newer file
 /// never stops the bar; out-of-range numbers are clamped.
+///
+/// Since NIRUBAR 0.47 a program must stay busy on average over a long window
+/// (`window_seconds`, default two minutes) before the bar shows a red icon,
+/// and it leaves only once its average falls under `clear_percent`
+/// (hysteresis), so a browser's normal bursts never light it up.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(default)]
 pub struct PowerHog {
     /// `false` keeps the module hidden and samples nothing, also while it
     /// stays in `modules` (which `nirux update` keeps on the default list).
     pub enabled: bool,
-    /// A program over this share of one CPU core (percent; a program with
-    /// several busy threads can go over 100)...
+    /// A program whose average over `window_seconds` reaches this share of
+    /// one CPU core (percent; several busy threads can go over 100)...
     pub cpu_percent: u32,
-    /// ...or over this many wake-ups a second (how often its threads were
-    /// put on a CPU)...
+    /// ...or this many wake-ups a second on average over the window (how
+    /// often its threads were put on a CPU). 0 turns this test off...
     pub wakeups: u32,
-    /// ...for this many seconds without a break is shown. It leaves after
-    /// half this time under both.
-    pub sustain_seconds: u32,
+    /// ...is shown. The window, in seconds (30-900; tests may go down to 4).
+    pub window_seconds: Option<u32>,
+    /// A shown program leaves once its window average is under this share
+    /// of a core (and under the same fraction of `wakeups`); must be below
+    /// `cpu_percent`.
+    pub clear_percent: u32,
+    /// A shown program stays at least this many seconds, so the icon never
+    /// flickers.
+    pub min_shown_seconds: u32,
     /// Seconds between two looks at /proc, on battery only (2-60).
     pub interval_seconds: u32,
     /// Program names (as `ps -o comm` shows them) never shown.
     pub ignore: Vec<String>,
+    /// NIRUBAR 0.46 name of the window. Still read: it is the window when
+    /// `window_seconds` is not set (at least 60 s).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sustain_seconds: Option<u32>,
+}
+
+impl PowerHog {
+    /// The averaging window in seconds: `window_seconds`, else the old
+    /// `sustain_seconds` (at least 60), else 120.
+    pub fn window(&self) -> u32 {
+        match (self.window_seconds, self.sustain_seconds) {
+            (Some(w), _) => w.clamp(4, 900),
+            (None, Some(s)) => s.clamp(60, 900),
+            (None, None) => 120,
+        }
+    }
+
+    /// The share of a core under which a shown program leaves.
+    pub fn clear(&self) -> u32 {
+        self.clear_percent.min(self.cpu_percent.max(1) - 1).max(1)
+    }
 }
 
 impl Default for PowerHog {
     fn default() -> Self {
         Self {
             enabled: true,
-            cpu_percent: 25,
-            wakeups: 200,
-            sustain_seconds: 30,
+            cpu_percent: 80,
+            wakeups: 2000,
+            window_seconds: None,
+            clear_percent: 50,
+            min_shown_seconds: 60,
             interval_seconds: 10,
             ignore: Vec::new(),
+            sustain_seconds: None,
         }
     }
 }
@@ -889,9 +924,12 @@ impl Config {
             return Err("bar.disk_warn must be between 1 and 99".into());
         }
         let hog = &self.bar.powerhog;
-        if hog.cpu_percent == 0 || hog.wakeups == 0 || !(2..=60).contains(&hog.interval_seconds) {
+        if hog.cpu_percent == 0
+            || !(2..=60).contains(&hog.interval_seconds)
+            || hog.clear_percent >= hog.cpu_percent
+        {
             eprintln!(
-                "nirubar: bar.powerhog needs cpu_percent and wakeups above 0 and interval_seconds 2-60; out-of-range values are clamped"
+                "nirubar: bar.powerhog needs cpu_percent above 0 and above clear_percent, and interval_seconds 2-60; out-of-range values are clamped"
             );
         }
         for line in crate::wsview::check(&self.bar.workspaces) {

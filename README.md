@@ -121,6 +121,7 @@ Add, remove or reorder modules in `[bar] modules`:
 | `bluetooth` | On by default, hidden on a computer without Bluetooth. A mark for off, on and connected (the device's name and battery, in the accent colour); right-click power; the panel turns it on or off, connects or disconnects paired devices and pairs a new one (`nirulauncher --bluetooth-pair`). Follows BlueZ's signals, no polling |
 | `powerprofile` | Active power profile; right-click next profile; the panel sets any profile or Automatic |
 | `battery` | Aggregated battery charge and state, red at 15 % or less while discharging, with one notice at 15 % and at 7 %; the panel adds battery health, charge cycles and a 24 h charge graph |
+| `powerhog` | Hidden normally. On battery, a red icon (no name) once one process has averaged at least 80 % of a core or 2000 wake-ups a second over two minutes; it leaves under 50 % (hysteresis). A browser's normal load never lights it. A click lists the costliest programs with System monitor and Power profile. On AC nothing is sampled. `[bar.powerhog]`: `cpu_percent`, `wakeups`, `window_seconds`, `clear_percent`, `min_shown_seconds`, `interval_seconds`, `ignore` |
 | `updates` | Available package upgrades (`apt`, `pacman` or `xbps`); the panel checks now or upgrades in a terminal |
 | `niruxupdate` | A newer NIRUX release, or one that needs a new login; the panel lists what's new and offers Update now, Update every night (turns on nightly updates) and Update and shut down |
 | `restart` | Programs still running from an older NIRUX version after an update; hidden when none. Left click runs `nirux stale restart`, right click lists which restart automatically and which to reopen, with Restart them now and What's new |
@@ -292,6 +293,7 @@ After editing, press `Super+R` or run `niructl reload`.
 | `~/.local/state/nirubar/reminders.json` | Calendar reminders already sent, as hashes (mode 0600) |
 | `~/.local/state/niruwm/config-history/` | Earlier versions, one per load and before each reset (shared with NIRUWM) |
 | `~/.cache/nirubar/updates` | Cached package-update result |
+| `~/.local/state/nirux/power/YYYY-MM-DD.tsv` | Day totals per program name (CPU seconds, wake-ups, seconds sampled) while `powerhog` samples on battery, for `nirux report week`; kept 15 days |
 | `~/.local/bin/nirubar` | Program |
 
 ## Troubleshooting

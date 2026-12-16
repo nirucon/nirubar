@@ -138,7 +138,7 @@ EOF2
   { cat /tmp/agree-wm.out; fail "niruwm refuses [bar.workspaces]"; }
 ok "[bar.workspaces] is accepted by both"
 
-# NIRUBAR 0.46's power hog thresholds, the same way.
+# NIRUBAR 0.46/0.47's power hog thresholds, the same way.
 cat >>"$XDG_CONFIG_HOME/niruwm/config.toml" <<'EOF2'
 
 [bar.powerhog]
@@ -146,6 +146,9 @@ enabled = true
 cpu_percent = 40
 wakeups = 300
 sustain_seconds = 60
+window_seconds = 180
+clear_percent = 30
+min_shown_seconds = 90
 interval_seconds = 10
 ignore = ["reaper"]
 future_key = 1
