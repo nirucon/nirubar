@@ -2,6 +2,22 @@
 
 Earlier releases are described in their release notes and commit messages.
 
+## 0.48.0 (2026-12-22)
+
+### Added
+
+- `vault`: NIRUVAULT in the bar (sync of DAW projects and sample libraries
+  between computers through a home server). One icon in the style of the
+  other modules: in sync, sending or fetching (accent, with the transfer as
+  the progress line), needs a look (red: a conflict, an error, a held
+  folder), server away, paused, or the agent not running. The panel shows
+  the last sync and the projects that need a look first (at most eight),
+  with a row per conflict that opens NIRUVAULT on it, Sync now, Pause or
+  Resume and Open NIRUVAULT; a middle click syncs now. It reads the
+  agent's `$XDG_RUNTIME_DIR/niruvault/bar.json` through the bar's file
+  watch only when it changes, and it is in the default module list but
+  draws nothing without NIRUVAULT or while it is off.
+
 ## 0.47.1 (2026-12-22)
 
 ### Fixed

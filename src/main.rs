@@ -65,6 +65,7 @@ mod timer;
 mod tray;
 mod tz;
 mod updates;
+mod vault;
 mod watch;
 mod weather;
 mod widgets;
@@ -439,6 +440,8 @@ fn module_priority(name: &str) -> i32 {
         "clock" => 100,
         // Empty while idle; while recording it must not be the one hidden.
         "dictation" => 92,
+        // A calm icon; it must stay visible while a conflict waits.
+        "vault" => 64,
         // Empty unless a scratchpad exists; then it is how to reach them.
         "scratchpad" => 75,
         "battery" => 90,

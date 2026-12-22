@@ -95,6 +95,70 @@ pub fn recording(
     rows
 }
 
+/// NIRUVAULT: the conflicts (each opens the window on it), sync now,
+/// pause or resume, and the window. Without the program, nothing.
+pub fn vault(
+    view: crate::vault::View,
+    conflicts: &[(String, String)],
+    installed: bool,
+) -> Vec<Action> {
+    use crate::vault::View;
+    if !installed || view == View::Hidden {
+        return Vec::new();
+    }
+    let mut rows = Vec::new();
+    for (id, name) in conflicts.iter().take(3) {
+        rows.push(ui(
+            label(
+                nf::SYNC_CONFLICT,
+                &format!("Choose a version of {name}\u{2026}"),
+            ),
+            "vault-resolve",
+            "niruvault",
+            &["window", "--project", id],
+        ));
+    }
+    if view == View::AgentDown {
+        rows.push(ui(
+            label(nf::REFRESH, "Start NIRUVAULT again"),
+            "vault-agent",
+            "niruvault",
+            &["agent", "--replace"],
+        ));
+    } else {
+        if view != View::Paused {
+            rows.push(run(
+                label(nf::SYNC, "Sync now"),
+                "vault-sync",
+                "niruvault",
+                &["sync", "--background"],
+            ));
+        }
+        rows.push(if view == View::Paused {
+            stay(
+                label(nf::PLAY, "Resume"),
+                "vault-pause",
+                "niruvault",
+                &["resume"],
+            )
+        } else {
+            stay(
+                label(nf::PAUSE, "Pause"),
+                "vault-pause",
+                "niruvault",
+                &["pause"],
+            )
+        });
+    }
+    rows.push(ui(
+        label(nf::CLOUD, "Open NIRUVAULT"),
+        "vault-open",
+        "niruvault",
+        &[],
+    ));
+    rows
+}
+
 /// NIRUDICTATE: stop or cancel while listening, start when idle, the last
 /// text and the history.
 pub fn dictation(view: crate::dictation::View, has_history: bool, installed: bool) -> Vec<Action> {
@@ -394,6 +458,32 @@ mod tests {
             command_of(&[mic_test().unwrap()], "Test").unwrap(),
             "nirubar --menu mic-test"
         );
+    }
+
+    #[test]
+    fn vault_rows_follow_the_state() {
+        use crate::vault::View;
+        assert!(vault(View::Ok, &[], false).is_empty());
+        assert!(vault(View::Hidden, &[], true).is_empty());
+        let ok = vault(View::Ok, &[], true);
+        assert_eq!(labels(&ok), ["Sync now", "Pause", "Open NIRUVAULT"]);
+        assert_eq!(
+            command_of(&ok, "Sync now").unwrap(),
+            "niruvault sync --background"
+        );
+        assert_eq!(command_of(&ok, "Open").unwrap(), "niruvault");
+        let paused = vault(View::Paused, &[], true);
+        assert_eq!(labels(&paused), ["Resume", "Open NIRUVAULT"]);
+        assert!(paused[0].stay);
+        let conflicts = vec![("reaper/Song".to_string(), "Song".to_string())];
+        let att = vault(View::Attention, &conflicts, true);
+        assert_eq!(labels(&att)[0], "Choose a version of Song\u{2026}");
+        assert_eq!(
+            command_of(&att, "Choose").unwrap(),
+            "niruvault window --project reaper/Song"
+        );
+        let down = vault(View::AgentDown, &[], true);
+        assert_eq!(labels(&down), ["Start NIRUVAULT again", "Open NIRUVAULT"]);
     }
 
     #[test]

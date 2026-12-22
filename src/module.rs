@@ -2326,6 +2326,113 @@ impl Module for Dictation {
     }
 }
 
+/// NIRUVAULT: one icon for the sync of DAW projects and libraries (calm
+/// in sync, accent while sending or fetching with the transfer as the
+/// progress line, red when a conflict or error waits, a struck cloud while
+/// the server is away). The panel lists the projects that need a look.
+pub struct Vault {
+    reader: crate::vault::Reader,
+    view: crate::vault::View,
+}
+
+impl Vault {
+    pub fn new() -> Self {
+        Self {
+            reader: crate::vault::Reader::new(),
+            view: crate::vault::View::Hidden,
+        }
+    }
+}
+
+impl Module for Vault {
+    fn name(&self) -> &'static str {
+        "vault"
+    }
+    fn side(&self) -> Side {
+        Side::Right
+    }
+    fn refresh(&self) -> Refresh {
+        Refresh::OnChange
+    }
+    fn watches(&self) -> Vec<crate::watch::Watch> {
+        crate::vault::state_folder()
+            .map(crate::watch::Watch::Folder)
+            .into_iter()
+            .collect()
+    }
+    fn render(&mut self) -> String {
+        use crate::vault::View;
+        self.view = if command_present("niruvault") {
+            self.reader.view()
+        } else {
+            View::Hidden
+        };
+        let icon = match self.view {
+            View::Hidden => return String::new(),
+            View::Ok => crate::nf::SYNC,
+            View::Syncing { up: true } => crate::nf::SYNC_PUSH,
+            View::Syncing { up: false } => crate::nf::SYNC_PULL,
+            View::Attention => crate::nf::solid(crate::nf::SYNC_CONFLICT),
+            View::Offline | View::AgentDown => crate::nf::CLOUD_OFF,
+            View::Paused => crate::nf::PAUSE,
+        };
+        crate::nf::or(icon, crate::vault::plain(self.view))
+    }
+    fn tint(&self) -> Tint {
+        match self.view {
+            crate::vault::View::Attention => Tint::Alert,
+            crate::vault::View::Syncing { .. } => Tint::Accent,
+            _ => Tint::Normal,
+        }
+    }
+    fn progress(&self) -> Option<f32> {
+        match self.view {
+            crate::vault::View::Syncing { .. } => self.reader.progress(),
+            _ => None,
+        }
+    }
+    fn popup(&mut self) -> Option<(String, Vec<String>)> {
+        let view = self.reader.view();
+        Some((
+            "NIRUVAULT".into(),
+            crate::vault::detail(view, self.reader.state(), crate::vault::now()),
+        ))
+    }
+    fn control(&mut self, input: Input) -> Option<Control> {
+        match input {
+            Input::Middle => Some(Control::run(
+                "vault-sync",
+                Some((
+                    "niruvault".into(),
+                    vec!["sync".into(), "--background".into()],
+                )),
+            )),
+            _ => None,
+        }
+    }
+    fn controls(&self) -> Option<Control> {
+        Some(Control::ui(
+            "vault-open",
+            Some(("niruvault".into(), Vec::new())),
+        ))
+    }
+    fn actions(&mut self) -> Vec<Action> {
+        let view = self.reader.view();
+        let conflicts: Vec<(String, String)> = self
+            .reader
+            .state()
+            .map(|s| {
+                s.projects
+                    .iter()
+                    .filter(|p| p.status == "conflict")
+                    .map(|p| (p.id.clone(), p.name.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        crate::menus::extra::vault(view, &conflicts, command_present("niruvault"))
+    }
+}
+
 /// Privacy dot: hidden until an app uses the microphone, a camera or
 /// records the screen, always in the warning colour (the accent of the
 /// monochrome themes is too faint for this). The panel lists the apps.
@@ -4992,6 +5099,7 @@ pub fn build(
             "recording" => out.push(Box::new(Recording { running: false })),
             "scratchpad" => out.push(Box::new(Scratchpad::new(icons))),
             "dictation" => out.push(Box::new(Dictation::new())),
+            "vault" => out.push(Box::new(Vault::new())),
             "privacy" => out.push(Box::new(Privacy::new())),
             "remote" => out.push(Box::new(Remote::new(icons))),
             "microphone" => out.push(Box::new(Microphone {
@@ -5278,6 +5386,26 @@ mod tests {
     }
 
     #[test]
+    fn vault_is_empty_without_niruvault_and_tinted_by_state() {
+        let mut v = Vault::new();
+        // No NIRUVAULT in a test environment: nothing to draw.
+        if v.render().is_empty() {
+            assert_eq!(v.tint(), Tint::Normal);
+            assert!(v.progress().is_none());
+        }
+        v.view = crate::vault::View::Attention;
+        assert_eq!(v.tint(), Tint::Alert);
+        v.view = crate::vault::View::Syncing { up: true };
+        assert_eq!(v.tint(), Tint::Accent);
+        v.view = crate::vault::View::Offline;
+        assert_eq!(v.tint(), Tint::Normal);
+        assert!(v.control(Input::Middle).is_some());
+        assert!(v.control(Input::Right).is_none());
+        assert!(v.controls().is_some());
+        assert_eq!(crate::vault::plain(crate::vault::View::Attention), "vault!");
+    }
+
+    #[test]
     fn task_state_icons_are_not_colour_only() {
         assert_eq!(Tasks::state_icon("running"), "…");
         assert_eq!(Tasks::state_icon("waiting"), "?");
@@ -5460,6 +5588,7 @@ mod tests {
                         | "tasks"
                         | "layout"
                         | "dictation"
+                        | "vault"
                         | "privacy"
                         | "remote"
                         | "scratchpad"

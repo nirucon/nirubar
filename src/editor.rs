@@ -23,6 +23,10 @@ pub const CATALOG: &[(&str, &str)] = &[
     ),
     ("dictation", "NIRUDICTATE recording and transcribing mark"),
     (
+        "vault",
+        "NIRUVAULT sync of DAW projects; hidden without NIRUVAULT",
+    ),
+    (
         "privacy",
         "A dot while the microphone, a camera, a screen recording or a remote viewer is in use",
     ),

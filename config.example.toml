@@ -230,6 +230,12 @@ position = "top"
 # terminal mark while any exist; click it to list, show and hide them.
 # "dictation" shows NIRUDICTATE: a red dot while recording, an accent "…" while
 # transcribing, nothing otherwise (and nothing when it is not installed).
+# "vault" shows NIRUVAULT (sync of DAW projects and sample libraries through
+# a home server): a sync icon, accent while sending or fetching (with a
+# progress line), red while a conflict or an error waits, a struck cloud while
+# the server is away; nothing when NIRUVAULT is not installed or is off. Click
+# for the projects that need a look, Sync now, Pause and the window; middle
+# click syncs now.
 # Add "bluetooth" for adapter/device status; hidden when no adapter exists.
 # Add "powerprofile" for Power saver/Balanced/Performance when PPD is available.
 # "layout" shows the current NIRUWM layout. Left click: the quick list of
@@ -249,7 +255,7 @@ position = "top"
 # "wifi" is added automatically after "network" when an adapter exists; set
 # `wifi = false` to hide it. Weather settings live in
 # ~/.config/nirubar/config.toml; see weather.example.toml.
-modules = ["workspaces", "tabs", "dictation", "privacy", "recording", "scratchpad", "layout", "media", "volume", "microphone", "brightness", "display", "remote", "tailscale", "network", "wifi", "bluetooth", "mode", "dnd", "powerhog", "battery", "updates", "niruxupdate", "restart", "nirusec", "disk", "share", "weather", "clock"]
+modules = ["workspaces", "tabs", "dictation", "privacy", "recording", "scratchpad", "layout", "media", "volume", "microphone", "brightness", "display", "remote", "tailscale", "network", "wifi", "bluetooth", "mode", "dnd", "powerhog", "battery", "updates", "niruxupdate", "restart", "nirusec", "vault", "disk", "share", "weather", "clock"]
 # `nirux update` keeps `modules` on the NIRUX default list and order, so every
 # machine looks the same. Set this to false to keep your own list.
 follow_default_modules = true

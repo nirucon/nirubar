@@ -57,6 +57,7 @@ const MODULES: &[&str] = &[
     "recording",
     "scratchpad",
     "dictation",
+    "vault",
     "microphone",
     "media",
     "pulse",

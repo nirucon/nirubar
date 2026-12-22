@@ -38,6 +38,8 @@ jobs:
         run: sh tests/subscribe.sh "$PWD/target/release/nirubar"
       - name: Panels, sliders, live rows, graphs, contextual, quiet and strict bars (fixtures, private Xvfb)
         run: sh tests/popups.sh "$PWD/target/release/nirubar"
+      - name: NIRUVAULT module, states and panel rows (fake niruvault, private Xvfb)
+        run: sh tests/vault.sh "$PWD/target/release/nirubar"
       - name: One process for every monitor (private Xvfb)
         run: sh tests/all-monitors.sh "$PWD/target/release/nirubar"
       - name: A joining all-monitors bar takes the leader's audio (private Xvfb)
