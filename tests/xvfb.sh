@@ -129,6 +129,13 @@ while [ "$(wc -l < "$PW_PIDS")" -lt 2 ]; do
   i=$((i + 1)); [ "$i" -lt 100 ] || fail "no new pw-dump after the hand-over"
   sleep 0.05
 done
+# The new reader has read its first picture (the start volume again)
+# before the event is written, or the event can land before it listens.
+i=0
+while [ "$(grep -c 'audio volume=40 ' "$follower_log")" -lt 2 ]; do
+  i=$((i + 1)); [ "$i" -lt 100 ] || fail "the new reader sent no first picture"
+  sleep 0.05
+done
 printf '%s\n' '[{"id": 66, "type": "PipeWire:Interface:Node", "info": {"params": {"Props": [{"mute": true, "channelVolumes": [0.125, 0.125]}]}}}]' > "$PW_EVENTS"
 wait_log "$follower_log" 'audio volume=50 ' "events after the hand-over"
 kill "$follower"
