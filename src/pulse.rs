@@ -88,6 +88,48 @@ pub fn memory_percent() -> Option<u8> {
     Some(((used.saturating_mul(100)) / total).min(100) as u8)
 }
 
+/// Filesystems the disk warning never measures: the ones that are always at
+/// 100% or tiny, and network filesystems (another computer's disk; a server
+/// that went away would hold the sampling thread).
+fn ignored_filesystem(kind: &str) -> bool {
+    matches!(
+        kind,
+        "proc"
+            | "sysfs"
+            | "devtmpfs"
+            | "tmpfs"
+            | "devpts"
+            | "cgroup"
+            | "cgroup2"
+            | "efivarfs"
+            | "squashfs"
+            | "overlay"
+            | "debugfs"
+            | "tracefs"
+            | "securityfs"
+            | "pstore"
+            | "bpf"
+            | "autofs"
+            | "mqueue"
+            | "hugetlbfs"
+            | "fusectl"
+            | "configfs"
+            // Network filesystems: another computer's disk, and a server
+            // that went away would hold the sampling thread.
+            | "nfs"
+            | "nfs4"
+            | "cifs"
+            | "smb3"
+            | "smbfs"
+            | "9p"
+            | "ceph"
+            | "glusterfs"
+            | "fuse.sshfs"
+            | "fuse.rclone"
+            | "fuse.gvfsd-fuse"
+    )
+}
+
 /// The fullest filesystem under `/`, ignoring the ones that are always at
 /// 100%: read-only images, tmpfs and the efivar filesystem.
 pub fn disk_percent() -> Option<u8> {
@@ -99,29 +141,7 @@ pub fn disk_percent() -> Option<u8> {
         let _device = parts.next()?;
         let mount = parts.next()?;
         let kind = parts.next()?;
-        if matches!(
-            kind,
-            "proc"
-                | "sysfs"
-                | "devtmpfs"
-                | "tmpfs"
-                | "devpts"
-                | "cgroup"
-                | "cgroup2"
-                | "efivarfs"
-                | "squashfs"
-                | "overlay"
-                | "debugfs"
-                | "tracefs"
-                | "securityfs"
-                | "pstore"
-                | "bpf"
-                | "autofs"
-                | "mqueue"
-                | "hugetlbfs"
-                | "fusectl"
-                | "configfs"
-        ) {
+        if ignored_filesystem(kind) {
             continue;
         }
         // `/run/user/...` and containers' own filesystems are small and noisy.
@@ -337,6 +357,16 @@ mod tests {
         // The tallest sample draws the tallest block.
         // The newest sample is 99%, one block below the top.
         assert_eq!(rows[0].chars().last().unwrap(), '\u{2587}');
+    }
+
+    #[test]
+    fn network_and_virtual_filesystems_are_not_measured() {
+        for k in ["nfs4", "nfs", "cifs", "fuse.sshfs", "tmpfs", "autofs"] {
+            assert!(ignored_filesystem(k), "{k}");
+        }
+        for k in ["ext4", "btrfs", "xfs", "vfat"] {
+            assert!(!ignored_filesystem(k), "{k}");
+        }
     }
 
     #[test]

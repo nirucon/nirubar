@@ -2,6 +2,15 @@
 
 Earlier releases are described in their release notes and commit messages.
 
+## 0.47.1 (2026-12-22)
+
+### Fixed
+
+- The disk warning (`pulse`) no longer measures network filesystems (NFS,
+  SMB, SSHFS and other FUSE network mounts): they are another computer's
+  disk, and a server that went away held the sampling thread. The NIRUX
+  media share (`/mnt/nifelheim`) is one of them.
+
 ## 0.47.0 (2026-12-16)
 
 ### Changed
