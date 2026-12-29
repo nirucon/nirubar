@@ -42,6 +42,8 @@ jobs:
         run: sh tests/vault.sh "$PWD/target/release/nirubar"
       - name: One process for every monitor (private Xvfb)
         run: sh tests/all-monitors.sh "$PWD/target/release/nirubar"
+      - name: A monitor replaced by a wider one is drawn across its new width (private Xvfb)
+        run: sh tests/monitor-resize.sh "$PWD/target/release/nirubar"
       - name: A joining all-monitors bar takes the leader's audio (private Xvfb)
         run: sh tests/all-monitors-follow.sh "$PWD/target/release/nirubar"
 

@@ -86,8 +86,12 @@ configuration is preserved. On a NIRUX system use `nirux update` instead.
 
 NIRUWM starts one bar process at login (`nirubar --all-monitors`), with a bar
 window on every monitor; an older NIRUWM starts one process per monitor with
-`--monitor X,Y,W,H,NAME`, which still works. Mouse conventions are the same in
-every module:
+`--monitor X,Y,W,H,NAME`, which still works. The `--all-monitors` process
+follows RandR and NIRUWM's monitor list as they change: a monitor that is
+plugged in gets a bar, one that leaves takes its bar with it, and a bar whose
+screen changed size or was replaced (a laptop panel switched off for a wider
+external screen) is laid out and drawn again across its new width, without a
+restart. Mouse conventions are the same in every module:
 
 - **Left click** opens the module's panel: what it shows, and under it the
   things you can do (mute, a volume level, an output, a power profile, a

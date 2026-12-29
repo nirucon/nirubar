@@ -217,6 +217,23 @@ mod tests {
     }
 
     #[test]
+    fn a_wider_screen_moves_the_modules_to_its_new_right_edge() {
+        // A laptop panel (1920) swapped for a 3440 wide screen: the same
+        // modules end at the new right edge, all of them past the panel's.
+        let panel = fit(270, 1910, 10, 30, &items());
+        let wide = fit(270, 3430, 10, 30, &items());
+        let end = |f: &super::Fit| f.visible.last().map(|p| p.x + p.width).unwrap();
+        assert_eq!(end(&panel), 1910);
+        assert_eq!(end(&wide), 3430);
+        assert!(
+            wide.visible.iter().all(|p| p.x > 1920),
+            "{:?}",
+            wide.visible
+        );
+        assert_eq!(panel.visible.len(), wide.visible.len());
+    }
+
+    #[test]
     fn two_outputs_choose_independently() {
         let narrow = fit(270, 790, 10, 30, &items());
         let wide = fit(270, 1910, 10, 30, &items());

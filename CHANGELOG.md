@@ -2,6 +2,25 @@
 
 Earlier releases are described in their release notes and commit messages.
 
+## Unreleased
+
+### Fixed
+
+- A bar whose monitor was replaced in one step by a wider one (a laptop's
+  eDP panel switched off for a 3440x1440 external screen, with `xrandr` or
+  NIRUDISPLAY) grew its window to the new width but kept drawing on a
+  surface of the old width, so only the workspaces showed and the modules
+  on the right were cut off until `niructl restart-bar`. The drawing
+  surface now always follows the widest bar window, and every bar is laid
+  out and drawn again after any monitor change.
+- After such a swap, the monitor that left could not get a bar again when it
+  came back ("already has a bar; leaving it"): the moved window kept the old
+  monitor's selection. It now hands it back and takes the new monitor's.
+- Monitor changes measure the screen as it is now, not the size it had when
+  the bar started.
+- New test: `tests/monitor-resize.sh` (private Xvfb, RandR 1.5 monitors and
+  NIRUWM's monitor list, with screenshots).
+
 ## 0.48.0 (2026-12-22)
 
 ### Added

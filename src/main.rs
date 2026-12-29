@@ -179,6 +179,13 @@ fn parse_monitor_layout(text: &str, monitor: &Option<Monitor>) -> Option<Monitor
     None
 }
 
+/// The width of the shared drawing surface: the widest bar window. Every
+/// window is drawn on it in turn, so a narrower surface cuts off the right
+/// part of a wider window (its modules), whatever the layout computed.
+fn surface_width(widths: &[u16]) -> u16 {
+    widths.iter().copied().max().unwrap_or(1).max(1)
+}
+
 /// A monitor bar must keep the width assigned by the WM even when the global
 /// root changes size. A standalone bar follows the root.
 fn follows_root_width(monitor: &Option<Monitor>, current: u16, next: u16) -> bool {
@@ -1286,8 +1293,10 @@ impl Bar {
         if !self.all_monitors {
             return Ok(());
         }
-        let screen = &self.c.setup().roots[self.screen_num];
-        let (screen_w, screen_h) = (screen.width_in_pixels, screen.height_in_pixels);
+        // The screen as it is now: the connection's setup keeps the size it
+        // had when the bar started, and a monitor switch changes it.
+        let (screen_w, screen_h) = self.root_size();
+        self.root_height = screen_h;
         let found = discover_monitors(&self.c, self.root, &self.atoms, screen_w, screen_h);
         if found.monitors.is_empty() {
             return Ok(());
@@ -1332,7 +1341,12 @@ impl Bar {
             let first = wanted[0].clone();
             self.select(0);
             self.move_current(first)?;
-            return self.follow_monitors();
+            self.follow_monitors()?;
+            // The look above may find nothing more to do, and the drawing
+            // surface must still grow with the moved window: a laptop panel
+            // swapped for a wider screen kept the old width's surface, so
+            // only the workspaces (left) showed until a restart.
+            return self.finish_follow(found.primary.as_deref());
         }
         if gone.contains(&self.cur) {
             if let Some(keep) = (0..current.len()).find(|i| !gone.contains(i)) {
@@ -1399,7 +1413,13 @@ impl Bar {
                 }
             }
         }
-        let max_width = (0..self.outputs())
+        self.finish_follow(found.primary.as_deref())
+    }
+
+    /// After the windows changed: the drawing surface as wide as the widest
+    /// window, the tray on its screen, and a full new frame everywhere.
+    fn finish_follow(&mut self, primary: Option<&str>) -> Result<()> {
+        let widths: Vec<u16> = (0..self.outputs())
             .map(|i| {
                 if i == self.cur {
                     self.width
@@ -1407,14 +1427,24 @@ impl Bar {
                     self.parked[i].as_ref().map_or(0, |s| s.width)
                 }
             })
-            .max()
-            .unwrap_or(1);
+            .collect();
         self.renderer
-            .resize(&self.c, self.root, max_width, self.height)?;
-        self.place_tray(found.primary.as_deref())?;
+            .resize(&self.c, self.root, surface_width(&widths), self.height)?;
+        self.place_tray(primary)?;
         self.invalidate_all(true);
         self.c.flush()?;
         Ok(())
+    }
+
+    /// The root window's size now (the setup's when the server does not say).
+    fn root_size(&self) -> (u16, u16) {
+        let screen = &self.c.setup().roots[self.screen_num];
+        self.c
+            .get_geometry(self.root)
+            .ok()
+            .and_then(|cookie| cookie.reply().ok())
+            .map(|g| (g.width, g.height))
+            .unwrap_or((screen.width_in_pixels, screen.height_in_pixels))
     }
 
     /// Move and resize the current window to `geometry`.
@@ -1444,6 +1474,7 @@ impl Bar {
             reserves(self.edge, self.bar_y, self.height, self.root_height),
         )?;
         if renamed {
+            self.rename_selection()?;
             let state = self.current_screen_state();
             let screen_modules = screen_modules(&self.modules, self.icons, &state);
             for (index, module) in screen_modules {
@@ -1454,6 +1485,36 @@ impl Bar {
         }
         self.last_frame.clear();
         self.snapshot_dirty = true;
+        Ok(())
+    }
+
+    /// The current window now stands for another monitor: hand back the
+    /// old monitor's selection, so a bar can open there again when it
+    /// returns (it used to be refused as "already has a bar"), and take the
+    /// new one's when it is free.
+    fn rename_selection(&mut self) -> Result<()> {
+        let key = self
+            .monitor
+            .as_ref()
+            .map(Monitor::key)
+            .unwrap_or_else(|| "screen".into());
+        let selection = self
+            .c
+            .intern_atom(false, format!("_NIRUBAR_SELECTION_{key}").as_bytes())?
+            .reply()?
+            .atom;
+        if selection == self.selection {
+            return Ok(());
+        }
+        let old = std::mem::replace(&mut self.selection, selection);
+        if self.c.get_selection_owner(old)?.reply()?.owner == self.win {
+            self.c
+                .set_selection_owner(x11rb::NONE, old, x11rb::CURRENT_TIME)?;
+        }
+        if self.c.get_selection_owner(selection)?.reply()?.owner == 0 {
+            self.c
+                .set_selection_owner(self.win, selection, x11rb::CURRENT_TIME)?;
+        }
         Ok(())
     }
 
@@ -5398,6 +5459,11 @@ mod tests {
             name: None,
         });
         assert!(!super::follows_root_width(&monitor, 2560, 5120));
+        // The drawing surface is as wide as the widest window.
+        assert_eq!(super::surface_width(&[1920]), 1920);
+        assert_eq!(super::surface_width(&[3440]), 3440);
+        assert_eq!(super::surface_width(&[1920, 3440]), 3440);
+        assert_eq!(super::surface_width(&[]), 1);
         assert!(!super::follows_root_width(&monitor, 2560, 2560));
         assert!(super::follows_root_width(&None, 2560, 5120));
         assert!(!super::follows_root_width(&None, 2560, 2560));
