@@ -133,7 +133,7 @@ pub fn fold(minutes: &[Option<f32>], range: usize, n: usize, how: Fold) -> Vec<O
                     count += 1;
                 }
             }
-            (count > 0).then(|| match how {
+            (count > 0).then_some(match how {
                 Fold::Average => sum / count as f32,
                 Fold::Sum => sum,
             })
