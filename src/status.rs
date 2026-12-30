@@ -117,6 +117,8 @@ pub struct Icons {
     pub nirusec_ok: &'static str,
     /// The idle ladder is held (screensaver, lock and display-off wait).
     pub awake: &'static str,
+    /// Studio mode saw repeated xruns (audio dropouts).
+    pub xruns: &'static str,
     pub nirusec_warn: &'static str,
     pub nirusec_fail: &'static str,
     /// A new NIRUX release is available: a download arrow, so it never looks
@@ -271,6 +273,7 @@ impl Icons {
             nirusec: s(nf::SHIELD),
             nirusec_ok: s(nf::SHIELD_CHECK),
             awake: s(nf::EYE),
+            xruns: solid_s(nf::STATUS_WARNING),
             nirusec_warn: s(nf::SHIELD_WARN),
             nirusec_fail: solid_s(nf::SHIELD_OFF),
             download: s(nf::NIRUX_UPDATE),
@@ -385,6 +388,7 @@ impl Icons {
             nirusec: "\u{f132}",       // nf-fa-shield
             nirusec_ok: "\u{f132}",
             awake: "\u{f06e}", // nf-fa-eye
+            xruns: "\u{f071}", // nf-fa-warning
             nirusec_warn: "\u{f132}",
             nirusec_fail: "\u{f132}",
             download: "\u{f019}",   // nf-fa-download
@@ -489,6 +493,7 @@ impl Icons {
             nirusec: "sec",
             nirusec_ok: "sec",
             awake: "awake",
+            xruns: "xruns",
             nirusec_warn: "sec",
             nirusec_fail: "sec",
             download: "new",
@@ -646,6 +651,7 @@ impl Icons {
             nirusec,
             nirusec_ok,
             awake,
+            xruns,
             nirusec_warn,
             nirusec_fail,
             download,
@@ -2047,6 +2053,15 @@ pub fn idle_holders() -> Vec<IdleHolder> {
         .lock()
         .map(|t| parse_idle_holders(&t))
         .unwrap_or_default()
+}
+
+/// NIRUWM's xrun warning (`_NIRUWM_XRUNS` on the root, NIRUWM 0.57):
+/// the summary on the first line, the advice after it; empty when there is
+/// none. The `xruns` module reads it.
+pub static XRUNS: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+pub fn xruns() -> String {
+    XRUNS.lock().map(|t| t.clone()).unwrap_or_default()
 }
 
 /// One holder of the idle ladder.

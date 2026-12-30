@@ -17,8 +17,22 @@ Earlier releases are described in their release notes and commit messages.
   root property `_NIRUIDLE_HOLDERS` (NIRUWM 0.57 and later) and costs
   nothing between changes. With an older NIRUWM it stays hidden.
 
+- **`xruns`: audio dropouts in studio mode.** A new module, in the default
+  list after `awake`, hidden unless NIRUWM's session daemon saw repeated
+  xruns while studio mode is on (the root property `_NIRUWM_XRUNS`, NIRUWM
+  0.57 and later). Then a red warning sign; the panel's title is the count
+  (`Audio dropouts: 4 xruns in 30 s`), under it the driver's buffer and the
+  advice, and a Dismiss row (`niructl studio xruns dismiss`). Later bursts
+  update the same warning; it goes when dismissed or when studio mode ends.
+  It replaces the notification NIRUWM sent before release, which studio
+  mode's DND held back.
+
 ### Tests
 
+- `tests/xruns.sh` (private Xvfb, the root property set with xprop, a fake
+  niructl that removes it on dismiss): hidden without a warning, the sign
+  and its panel, one module updated by a later burst, Dismiss running
+  `niructl studio xruns dismiss`, and gone when the property goes.
 - `tests/awake.sh` (private Xvfb, the root property set with xprop, a fake
   niructl): hidden with nothing or only an ignored request, the eye and the
   panel for a video wake lock, the row running `niructl idle ignore 5`, and

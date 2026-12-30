@@ -4860,6 +4860,83 @@ impl Module for Awake {
     }
 }
 
+/// Studio mode's xrun warning (NIRUWM's `_NIRUWM_XRUNS`): hidden while
+/// there is none, a warning sign while there is. The panel has the count,
+/// the buffer and the advice, and a Dismiss row (`niructl studio xruns
+/// dismiss`). NIRUWM updates the text when more xruns come and removes it
+/// when studio mode ends.
+pub struct Xruns {
+    pub icons: status::Icons,
+}
+
+/// The panel's title and lines from the warning's text, the advice wrapped
+/// to the panel's width.
+fn xruns_panel(text: &str) -> Option<(String, Vec<String>)> {
+    let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
+    let title = lines.next()?.to_string();
+    let mut body = Vec::new();
+    for line in lines {
+        body.extend(wrap_words(line, 64));
+    }
+    Some((title, body))
+}
+
+/// Break `text` into lines of at most `width` characters, at spaces.
+fn wrap_words(text: &str, width: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut line = String::new();
+    for word in text.split_whitespace() {
+        if !line.is_empty() && line.chars().count() + 1 + word.chars().count() > width {
+            out.push(std::mem::take(&mut line));
+        }
+        if !line.is_empty() {
+            line.push(' ');
+        }
+        line.push_str(word);
+    }
+    if !line.is_empty() {
+        out.push(line);
+    }
+    out
+}
+
+impl Module for Xruns {
+    fn name(&self) -> &'static str {
+        "xruns"
+    }
+    fn side(&self) -> Side {
+        Side::Right
+    }
+    fn render(&mut self) -> String {
+        if status::xruns().trim().is_empty() {
+            String::new()
+        } else {
+            self.icons.xruns.to_string()
+        }
+    }
+    fn tint(&self) -> Tint {
+        Tint::Alert
+    }
+    fn popup(&mut self) -> Option<(String, Vec<String>)> {
+        xruns_panel(&status::xruns())
+    }
+    fn actions(&mut self) -> Vec<Action> {
+        if status::xruns().trim().is_empty() {
+            return Vec::new();
+        }
+        vec![Action::run(
+            crate::menus::label(crate::nf::CLOSE, "Dismiss"),
+            "xruns-dismiss",
+            "niructl",
+            &["studio", "xruns", "dismiss"],
+        )]
+    }
+    fn refresh(&self) -> Refresh {
+        // From NIRUWM's root property (an X event).
+        Refresh::OnChange
+    }
+}
+
 pub struct WeatherModule {
     weather: weather::Weather,
     icons: status::Icons,
@@ -5276,6 +5353,7 @@ pub fn build(
             "notifications" => out.push(Box::new(Notifications::new(icons))),
             "dnd" => out.push(Box::new(Dnd::new(icons))),
             "awake" => out.push(Box::new(Awake { icons })),
+            "xruns" => out.push(Box::new(Xruns { icons })),
             "powerhog" => {
                 let mut hog = crate::powerhog::PowerHogModule::new(&cfg.powerhog, icons);
                 hog.terminal = full.terminal.clone();
@@ -5752,6 +5830,7 @@ mod tests {
                         | "headset"
                         | "restart"
                         | "awake"
+                        | "xruns"
                 ),
                 "example config names an unknown module {name:?}"
             );
@@ -6166,5 +6245,50 @@ mod awake_tests {
                 reason: String::new()
             }]
         );
+    }
+}
+
+#[cfg(test)]
+mod xruns_tests {
+    use super::*;
+
+    const WARNING: &str = "Audio dropouts: 4 xruns in 30 s\nalsa_output.usb-Focusrite_Scarlett_4i4 runs a buffer of 256 frames at 48000 Hz (5.3 ms).\nTry a larger buffer, 512 frames: [studio] pipewire_quantum = 512 (Settings, Studio mode), or the DAW's own buffer setting. A larger buffer adds latency.";
+
+    #[test]
+    fn the_xruns_panel_has_the_summary_as_title_and_the_advice_wrapped() {
+        let (title, lines) = xruns_panel(WARNING).unwrap();
+        assert_eq!(title, "Audio dropouts: 4 xruns in 30 s");
+        assert!(lines.iter().all(|l| l.chars().count() <= 64), "{lines:?}");
+        assert_eq!(
+            lines.join(" "),
+            WARNING.lines().skip(1).collect::<Vec<_>>().join(" ")
+        );
+        assert!(xruns_panel("").is_none());
+        assert!(xruns_panel("\n\n").is_none());
+    }
+
+    #[test]
+    fn the_xruns_module_shows_only_with_a_warning_and_dismisses_it() {
+        let mut m = Xruns {
+            icons: status::Icons::plain(),
+        };
+        status::XRUNS.lock().unwrap().clear();
+        assert_eq!(m.render(), "");
+        assert!(m.popup().is_none());
+        assert!(m.actions().is_empty());
+        *status::XRUNS.lock().unwrap() = WARNING.into();
+        assert_eq!(m.render(), "xruns");
+        assert_eq!(m.popup().unwrap().0, "Audio dropouts: 4 xruns in 30 s");
+        let rows = m.actions();
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].label.ends_with("Dismiss"));
+        assert_eq!(
+            rows[0].control.as_ref().unwrap().command.as_ref().unwrap(),
+            &(
+                "niructl".to_string(),
+                vec!["studio".to_string(), "xruns".into(), "dismiss".into()]
+            )
+        );
+        status::XRUNS.lock().unwrap().clear();
     }
 }

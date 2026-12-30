@@ -63,6 +63,10 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("nirusec", "NIRUSEC firewall state"),
     ("dnd", "Do Not Disturb"),
     (
+        "xruns",
+        "Studio mode: repeated audio dropouts, with buffer advice; hidden otherwise",
+    ),
+    (
         "awake",
         "What keeps the screen awake (a video, studio mode); hidden otherwise",
     ),

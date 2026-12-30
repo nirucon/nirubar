@@ -477,6 +477,8 @@ fn module_priority(name: &str) -> i32 {
         "dnd" => 59,
         // Empty unless something keeps the screen awake; then it says who.
         "awake" => 62,
+        // Empty unless studio mode saw audio dropouts; then it must be seen.
+        "xruns" => 89,
         "niruxupdate" => 58,
         "brightness" => 55,
         "weather" => 50,
@@ -897,6 +899,7 @@ impl Bar {
             nirux_ipc::prop::PRESENTING.name,
             nirux_ipc::prop::FRUGAL.name,
             "_NIRUIDLE_HOLDERS",
+            "_NIRUWM_XRUNS",
             nirux_ipc::prop::WM_COMMAND.name,
             "_NIRUBAR_SELECTION",
             "_NIRUBAR_SELECTION_ALL",
@@ -1691,6 +1694,26 @@ impl Bar {
                 .unwrap_or_default();
             if let Ok(mut holders) = status::IDLE_HOLDERS.lock() {
                 *holders = text;
+            }
+        }
+        // NIRUWM's xrun warning while studio mode is on (0.57), for `xruns`.
+        if self.cfg.bar.modules.iter().any(|m| m == "xruns") {
+            let text = self
+                .c
+                .get_property(
+                    false,
+                    self.root,
+                    self.atom("_NIRUWM_XRUNS"),
+                    AtomEnum::ANY,
+                    0,
+                    4096,
+                )
+                .ok()
+                .and_then(|r| r.reply().ok())
+                .map(|r| String::from_utf8_lossy(&r.value).to_string())
+                .unwrap_or_default();
+            if let Ok(mut xruns) = status::XRUNS.lock() {
+                *xruns = text;
             }
         }
         // NIRUWM 0.20's studio mode, shown by the work-mode module.
