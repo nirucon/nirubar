@@ -4709,6 +4709,157 @@ impl Module for Dnd {
     }
 }
 
+/// What holds the idle ladder (NIRUIDLE's `_NIRUIDLE_HOLDERS`): hidden
+/// while nothing does, an eye while something keeps the screen awake. The
+/// panel says who and why, and offers to ignore one program's request
+/// (`niructl idle ignore COOKIE`) until that program ends it.
+pub struct Awake {
+    pub icons: status::Icons,
+}
+
+/// Minutes left of a keep-awake switch that ends at `until` (0: never).
+fn keep_awake_line(until: u64, now: u64) -> String {
+    if until == 0 {
+        "Keep awake: on until turned off".into()
+    } else {
+        let left = until.saturating_sub(now).div_ceil(60);
+        format!("Keep awake: on, {left} min left")
+    }
+}
+
+fn session_line(holder: &str) -> String {
+    match holder {
+        "studio" => "Studio mode (a DAW is open, or turned on by hand)".into(),
+        "present" | "presenting" => "Presenting".into(),
+        other => format!("Session: {other}"),
+    }
+}
+
+fn app_line(app: &str, reason: &str) -> String {
+    if reason.is_empty() {
+        app.to_string()
+    } else {
+        format!("{app}: {reason}")
+    }
+}
+
+/// The panel's text: one line per holder, ignored requests last.
+fn awake_lines(holders: &[status::IdleHolder], now: u64) -> Vec<String> {
+    use status::IdleHolder as H;
+    let mut lines = Vec::new();
+    for h in holders {
+        match h {
+            H::KeepAwake(until) => lines.push(keep_awake_line(*until, now)),
+            H::Session(s) => lines.push(session_line(s)),
+            H::App {
+                ignored: false,
+                app,
+                reason,
+                ..
+            } => lines.push(app_line(app, reason)),
+            H::App { .. } => {}
+        }
+    }
+    let ignored: Vec<String> = holders
+        .iter()
+        .filter_map(|h| match h {
+            H::App {
+                ignored: true,
+                app,
+                reason,
+                ..
+            } => Some(format!("Ignored: {}", app_line(app, reason))),
+            _ => None,
+        })
+        .collect();
+    if !ignored.is_empty() {
+        lines.push(String::new());
+        lines.extend(ignored);
+    }
+    lines
+}
+
+/// The panel's rows: ignore each request that holds, end keep awake or
+/// studio mode.
+fn awake_actions(holders: &[status::IdleHolder]) -> Vec<Action> {
+    use status::IdleHolder as H;
+    let mut rows = Vec::new();
+    for h in holders {
+        match h {
+            H::App {
+                cookie,
+                ignored: false,
+                app,
+                reason,
+            } => {
+                let cookie = cookie.to_string();
+                rows.push(Action::toggle(
+                    crate::menus::label(
+                        crate::nf::EYE_OFF,
+                        &format!("Ignore {}", app_line(app, reason)),
+                    ),
+                    &format!("awake-ignore-{cookie}"),
+                    "niructl",
+                    &["idle", "ignore", &cookie],
+                ));
+            }
+            H::KeepAwake(_) => rows.push(Action::toggle(
+                crate::menus::label(crate::nf::EYE_OFF, "Turn keep awake off"),
+                "awake-idle-off",
+                "niructl",
+                &["idle", "off"],
+            )),
+            H::Session(s) if s == "studio" => rows.push(Action::toggle(
+                crate::menus::label(crate::nf::MODE_STUDIO, "Turn studio mode off"),
+                "awake-studio-off",
+                "niructl",
+                &["studio", "off"],
+            )),
+            _ => {}
+        }
+    }
+    rows
+}
+
+impl Module for Awake {
+    fn name(&self) -> &'static str {
+        "awake"
+    }
+    fn side(&self) -> Side {
+        Side::Right
+    }
+    fn render(&mut self) -> String {
+        if status::idle_holders().iter().any(status::IdleHolder::holds) {
+            self.icons.awake.to_string()
+        } else {
+            String::new()
+        }
+    }
+    fn tint(&self) -> Tint {
+        Tint::Accent
+    }
+    fn popup(&mut self) -> Option<(String, Vec<String>)> {
+        let holders = status::idle_holders();
+        if !holders.iter().any(status::IdleHolder::holds) {
+            return None;
+        }
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let mut lines = vec!["The screensaver, lock and display-off wait for:".to_string()];
+        lines.extend(awake_lines(&holders, now));
+        Some(("Kept awake".into(), lines))
+    }
+    fn actions(&mut self) -> Vec<Action> {
+        awake_actions(&status::idle_holders())
+    }
+    fn refresh(&self) -> Refresh {
+        // From NIRUIDLE's root property (an X event).
+        Refresh::OnChange
+    }
+}
+
 pub struct WeatherModule {
     weather: weather::Weather,
     icons: status::Icons,
@@ -5124,6 +5275,7 @@ pub fn build(
             "weather" => out.push(Box::new(WeatherModule::new(full, icons))),
             "notifications" => out.push(Box::new(Notifications::new(icons))),
             "dnd" => out.push(Box::new(Dnd::new(icons))),
+            "awake" => out.push(Box::new(Awake { icons })),
             "powerhog" => {
                 let mut hog = crate::powerhog::PowerHogModule::new(&cfg.powerhog, icons);
                 hog.terminal = full.terminal.clone();
@@ -5599,6 +5751,7 @@ mod tests {
                         | "timer"
                         | "headset"
                         | "restart"
+                        | "awake"
                 ),
                 "example config names an unknown module {name:?}"
             );
@@ -5938,5 +6091,80 @@ mod tests {
             .map(|a| a.control.unwrap().command.unwrap().1)
             .collect();
         assert_eq!(host, [["host", "disconnect", "7"]]);
+    }
+}
+
+#[cfg(test)]
+mod awake_tests {
+    use super::*;
+    use crate::status::{parse_idle_holders, IdleHolder};
+
+    #[test]
+    fn the_awake_panel_says_who_and_offers_to_ignore_a_request() {
+        let holders = parse_idle_holders(
+            "file\t1000\nsession\tstudio\napp\t5\ton\tHelium\tVideo Wake Lock\napp\t6\tignored\tmpv\tvideo\nnonsense",
+        );
+        assert_eq!(holders.len(), 4);
+        assert!(holders
+            .iter()
+            .all(|h| h.holds() || matches!(h, IdleHolder::App { cookie: 6, .. })));
+        assert_eq!(
+            awake_lines(&holders, 1000 - 125),
+            vec![
+                "Keep awake: on, 3 min left",
+                "Studio mode (a DAW is open, or turned on by hand)",
+                "Helium: Video Wake Lock",
+                "",
+                "Ignored: mpv: video",
+            ]
+        );
+        let rows = awake_actions(&holders);
+        let commands: Vec<Vec<String>> = rows
+            .iter()
+            .map(|r| {
+                r.control
+                    .as_ref()
+                    .unwrap()
+                    .command
+                    .as_ref()
+                    .unwrap()
+                    .1
+                    .clone()
+            })
+            .collect();
+        assert_eq!(
+            commands,
+            vec![
+                vec!["idle".to_string(), "off".into()],
+                vec!["studio".to_string(), "off".into()],
+                vec!["idle".to_string(), "ignore".into(), "5".into()],
+            ]
+        );
+        assert!(rows.iter().all(|r| r.stay), "the panel shows the new state");
+        assert!(rows[2].label.ends_with("Ignore Helium: Video Wake Lock"));
+    }
+
+    #[test]
+    fn nothing_holding_hides_the_module() {
+        let mut m = Awake {
+            icons: status::Icons::plain(),
+        };
+        *status::IDLE_HOLDERS.lock().unwrap() = "app\t6\tignored\tmpv\tvideo".into();
+        assert_eq!(m.render(), "", "only an ignored request");
+        assert!(m.popup().is_none());
+        *status::IDLE_HOLDERS.lock().unwrap() = "app\t7\ton\tmpv\tvideo".into();
+        assert_eq!(m.render(), "awake");
+        assert_eq!(m.popup().unwrap().0, "Kept awake");
+        status::IDLE_HOLDERS.lock().unwrap().clear();
+        assert_eq!(m.render(), "");
+        assert_eq!(
+            parse_idle_holders("app\t5\ton\tA\u{7}pp\t"),
+            vec![IdleHolder::App {
+                cookie: 5,
+                ignored: false,
+                app: "App".into(),
+                reason: String::new()
+            }]
+        );
     }
 }

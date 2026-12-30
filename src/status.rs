@@ -115,6 +115,8 @@ pub struct Icons {
     pub nirusec: &'static str,
     /// NIRUSEC's last check: all well, a warning, a failure (Solid).
     pub nirusec_ok: &'static str,
+    /// The idle ladder is held (screensaver, lock and display-off wait).
+    pub awake: &'static str,
     pub nirusec_warn: &'static str,
     pub nirusec_fail: &'static str,
     /// A new NIRUX release is available: a download arrow, so it never looks
@@ -268,6 +270,7 @@ impl Icons {
             music: s(nf::MUSIC_NOTE),
             nirusec: s(nf::SHIELD),
             nirusec_ok: s(nf::SHIELD_CHECK),
+            awake: s(nf::EYE),
             nirusec_warn: s(nf::SHIELD_WARN),
             nirusec_fail: solid_s(nf::SHIELD_OFF),
             download: s(nf::NIRUX_UPDATE),
@@ -381,6 +384,7 @@ impl Icons {
             music: "\u{f001}",         // nf-fa-music
             nirusec: "\u{f132}",       // nf-fa-shield
             nirusec_ok: "\u{f132}",
+            awake: "\u{f06e}", // nf-fa-eye
             nirusec_warn: "\u{f132}",
             nirusec_fail: "\u{f132}",
             download: "\u{f019}",   // nf-fa-download
@@ -484,6 +488,7 @@ impl Icons {
             music: "mus",
             nirusec: "sec",
             nirusec_ok: "sec",
+            awake: "awake",
             nirusec_warn: "sec",
             nirusec_fail: "sec",
             download: "new",
@@ -640,6 +645,7 @@ impl Icons {
             music,
             nirusec,
             nirusec_ok,
+            awake,
             nirusec_warn,
             nirusec_fail,
             download,
@@ -2029,6 +2035,82 @@ pub fn decode_root_name(value: &[u8]) -> String {
         .collect::<String>()
         .trim()
         .to_string()
+}
+
+/// NIRUIDLE's `_NIRUIDLE_HOLDERS` root property (NIRUWM 0.57): who holds
+/// the idle ladder. The bar stores it when a root property changes; the
+/// `awake` module reads it.
+pub static IDLE_HOLDERS: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+pub fn idle_holders() -> Vec<IdleHolder> {
+    IDLE_HOLDERS
+        .lock()
+        .map(|t| parse_idle_holders(&t))
+        .unwrap_or_default()
+}
+
+/// One holder of the idle ladder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum IdleHolder {
+    /// `niructl idle on`: until this Unix time, 0 until turned off.
+    KeepAwake(u64),
+    /// `_NIRU_IDLE_INHIBIT` (studio mode, presenting): its holder.
+    Session(String),
+    /// A program's org.freedesktop.ScreenSaver request.
+    App {
+        cookie: u32,
+        ignored: bool,
+        app: String,
+        reason: String,
+    },
+}
+
+impl IdleHolder {
+    /// Whether it holds the ladder now (an ignored request does not).
+    pub fn holds(&self) -> bool {
+        !matches!(self, IdleHolder::App { ignored: true, .. })
+    }
+}
+
+/// `file<TAB>until`, `session<TAB>holder` and
+/// `app<TAB>cookie<TAB>on|ignored<TAB>app<TAB>reason` lines; others are
+/// left out.
+pub fn parse_idle_holders(text: &str) -> Vec<IdleHolder> {
+    text.lines()
+        .filter_map(|line| {
+            let mut f = line.split('\t');
+            match f.next()? {
+                "file" => Some(IdleHolder::KeepAwake(f.next()?.trim().parse().ok()?)),
+                "session" => Some(IdleHolder::Session(f.next()?.trim().to_string())),
+                "app" => {
+                    let cookie = f.next()?.trim().parse().ok()?;
+                    let ignored = f.next()? == "ignored";
+                    let app = clean(f.next()?);
+                    let reason = clean(f.next().unwrap_or(""));
+                    Some(IdleHolder::App {
+                        cookie,
+                        ignored,
+                        app,
+                        reason,
+                    })
+                }
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+/// One short line of a program's own text.
+fn clean(text: &str) -> String {
+    let text: String = text.chars().filter(|c| !c.is_control()).collect();
+    let text = text.trim();
+    if text.chars().count() > 60 {
+        let mut cut: String = text.chars().take(59).collect();
+        cut.push('…');
+        cut
+    } else {
+        text.to_string()
+    }
 }
 
 /// The text of the `_NIRUWM_STUDIO` root property.

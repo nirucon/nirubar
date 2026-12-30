@@ -63,6 +63,10 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("nirusec", "NIRUSEC firewall state"),
     ("dnd", "Do Not Disturb"),
     (
+        "awake",
+        "What keeps the screen awake (a video, studio mode); hidden otherwise",
+    ),
+    (
         "powerhog",
         "On battery: a program that costs too much power; hidden otherwise",
     ),

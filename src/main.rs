@@ -475,6 +475,8 @@ fn module_priority(name: &str) -> i32 {
         "updates" => 60,
         "nirusec" => 59,
         "dnd" => 59,
+        // Empty unless something keeps the screen awake; then it says who.
+        "awake" => 62,
         "niruxupdate" => 58,
         "brightness" => 55,
         "weather" => 50,
@@ -894,6 +896,7 @@ impl Bar {
             nirux_ipc::prop::STUDIO.name,
             nirux_ipc::prop::PRESENTING.name,
             nirux_ipc::prop::FRUGAL.name,
+            "_NIRUIDLE_HOLDERS",
             nirux_ipc::prop::WM_COMMAND.name,
             "_NIRUBAR_SELECTION",
             "_NIRUBAR_SELECTION_ALL",
@@ -1668,6 +1671,26 @@ impl Bar {
                 .unwrap_or_default();
             if let Ok(mut slots) = scratchpad::shared().lock() {
                 *slots = scratchpad::parse(&text);
+            }
+        }
+        // NIRUIDLE's holders of the idle ladder (NIRUWM 0.57), for `awake`.
+        if self.cfg.bar.modules.iter().any(|m| m == "awake") {
+            let text = self
+                .c
+                .get_property(
+                    false,
+                    self.root,
+                    self.atom("_NIRUIDLE_HOLDERS"),
+                    AtomEnum::ANY,
+                    0,
+                    4096,
+                )
+                .ok()
+                .and_then(|r| r.reply().ok())
+                .map(|r| String::from_utf8_lossy(&r.value).to_string())
+                .unwrap_or_default();
+            if let Ok(mut holders) = status::IDLE_HOLDERS.lock() {
+                *holders = text;
             }
         }
         // NIRUWM 0.20's studio mode, shown by the work-mode module.

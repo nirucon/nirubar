@@ -2,6 +2,28 @@
 
 Earlier releases are described in their release notes and commit messages.
 
+## Unreleased
+
+### Added
+
+- **`awake`: who keeps the screen awake.** A new module, in the default
+  list after `dnd`, hidden while nothing holds the idle ladder. When
+  something does (a program's `org.freedesktop.ScreenSaver` request such as
+  Helium's video wake lock, studio mode or presenting, or `niructl idle
+  on`) it shows an eye. Its panel says who and why, and offers rows to
+  ignore one program's request (`niructl idle ignore COOKIE`: that request
+  stops counting until the program ends it; its next one counts again),
+  to turn keep awake off, and to turn studio mode off. It reads NIRUIDLE's
+  root property `_NIRUIDLE_HOLDERS` (NIRUWM 0.57 and later) and costs
+  nothing between changes. With an older NIRUWM it stays hidden.
+
+### Tests
+
+- `tests/awake.sh` (private Xvfb, the root property set with xprop, a fake
+  niructl): hidden with nothing or only an ignored request, the eye and the
+  panel for a video wake lock, the row running `niructl idle ignore 5`, and
+  keep awake and studio mode with their rows.
+
 ## 0.48.1 (2026-12-29)
 
 ### Fixed
