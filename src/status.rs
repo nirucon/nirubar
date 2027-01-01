@@ -2064,6 +2064,15 @@ pub fn xruns() -> String {
     XRUNS.lock().map(|t| t.clone()).unwrap_or_default()
 }
 
+/// NIRUWM's studio record (`_NIRUWM_STUDIO_SAVED` on the root): the buffer
+/// studio mode forces and who chose it (NIRUWM 0.59). The `buffer` module
+/// reads it.
+pub static STUDIO_SAVED: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+pub fn studio_saved() -> String {
+    STUDIO_SAVED.lock().map(|t| t.clone()).unwrap_or_default()
+}
+
 /// One holder of the idle ladder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IdleHolder {

@@ -42,6 +42,8 @@ jobs:
         run: sh tests/awake.sh "$PWD/target/release/nirubar"
       - name: Xruns module (private Xvfb)
         run: sh tests/xruns.sh "$PWD/target/release/nirubar"
+      - name: Studio buffer module (private Xvfb)
+        run: sh tests/buffer.sh "$PWD/target/release/nirubar"
       - name: NIRUVAULT module, states and panel rows (fake niruvault, private Xvfb)
         run: sh tests/vault.sh "$PWD/target/release/nirubar"
       - name: One process for every monitor (private Xvfb)

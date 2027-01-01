@@ -5354,6 +5354,7 @@ pub fn build(
             "dnd" => out.push(Box::new(Dnd::new(icons))),
             "awake" => out.push(Box::new(Awake { icons })),
             "xruns" => out.push(Box::new(Xruns { icons })),
+            "buffer" => out.push(Box::new(crate::studio_buffer::BufferModule::new(full))),
             "powerhog" => {
                 let mut hog = crate::powerhog::PowerHogModule::new(&cfg.powerhog, icons);
                 hog.terminal = full.terminal.clone();
@@ -5831,6 +5832,7 @@ mod tests {
                         | "restart"
                         | "awake"
                         | "xruns"
+                        | "buffer"
                 ),
                 "example config names an unknown module {name:?}"
             );

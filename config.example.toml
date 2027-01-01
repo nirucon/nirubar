@@ -218,6 +218,10 @@ position = "top"
 #   awake       hidden unless something keeps the screen awake (a video,
 #               studio mode, niructl idle on); the panel says who and can
 #               ignore one program's request until it ends
+#   buffer      hidden unless studio mode forces the audio buffer: its size
+#               and which size it is (REC 128, PLAY 256); the panel says who
+#               chose it (NIRUDAW recording, a hold by hand, studio mode) and
+#               switches between the record and the play size
 #   xruns       hidden unless studio mode saw repeated audio dropouts; the
 #               panel has the count, the buffer and advice, and Dismiss
 #   clock       date and time
@@ -260,7 +264,7 @@ position = "top"
 # "wifi" is added automatically after "network" when an adapter exists; set
 # `wifi = false` to hide it. Weather settings live in
 # ~/.config/nirubar/config.toml; see weather.example.toml.
-modules = ["workspaces", "tabs", "dictation", "privacy", "recording", "scratchpad", "layout", "media", "volume", "microphone", "brightness", "display", "remote", "tailscale", "network", "wifi", "bluetooth", "mode", "dnd", "awake", "xruns", "powerhog", "battery", "updates", "niruxupdate", "restart", "nirusec", "vault", "disk", "share", "weather", "clock"]
+modules = ["workspaces", "tabs", "dictation", "privacy", "recording", "scratchpad", "layout", "media", "volume", "microphone", "brightness", "display", "remote", "tailscale", "network", "wifi", "bluetooth", "mode", "dnd", "awake", "xruns", "buffer", "powerhog", "battery", "updates", "niruxupdate", "restart", "nirusec", "vault", "disk", "share", "weather", "clock"]
 # `nirux update` keeps `modules` on the NIRUX default list and order, so every
 # machine looks the same. Set this to false to keep your own list.
 follow_default_modules = true

@@ -2,6 +2,34 @@
 
 Earlier releases are described in their release notes and commit messages.
 
+## Unreleased
+
+### Added
+
+- **`buffer`: studio mode's buffer on the bar.** A new module, in the
+  default list after `xruns`, hidden unless studio mode is on and forces
+  PipeWire's buffer (NIRUWM 0.59 and later). Then the size and which of
+  studio mode's two sizes it is: `REC 128` (the record size, `[studio]
+  pipewire_quantum`), `PLAY 256` (the play size, `pipewire_quantum_play`)
+  or `BUF 512` (another size), red while a recording holds it. The panel
+  says who decides it (NIRUDAW while it records or asks for its play size,
+  a hold by hand for REAPER and other DAWs that cannot ask, or studio
+  mode's own setting), the two sizes and the xrun count of studio mode's
+  warning, with rows to switch the size (`niructl studio buffer toggle`)
+  and to give it back to studio mode (`niructl studio buffer release`). A
+  middle click switches the size. It reads NIRUWM's root properties
+  `_NIRUWM_STUDIO`, `_NIRUWM_STUDIO_SAVED` and `_NIRUWM_XRUNS` when they
+  change, so it costs nothing between changes: no polling, no process.
+
+### Tests
+
+- `tests/buffer.sh` (private Xvfb, the root properties set with xprop, a
+  fake niructl that switches the size): hidden while studio mode is off,
+  `REC 128` and its panel while NIRUDAW records, the toggle row and a middle
+  click running `niructl studio buffer toggle`, `PLAY 256` after it, and
+  gone when studio mode ends. Unit tests for the record, the sizes and the
+  rows.
+
 ## 0.49.0 (2026-12-30)
 
 ### Added
