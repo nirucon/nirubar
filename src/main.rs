@@ -59,6 +59,7 @@ mod slider;
 mod sni;
 mod sni_watcher;
 mod status;
+mod studio_buffer;
 mod tabs;
 mod tailscale;
 mod timer;
@@ -479,6 +480,8 @@ fn module_priority(name: &str) -> i32 {
         "awake" => 62,
         // Empty unless studio mode saw audio dropouts; then it must be seen.
         "xruns" => 89,
+        // Empty unless studio mode forces the buffer; a recording needs it.
+        "buffer" => 88,
         "niruxupdate" => 58,
         "brightness" => 55,
         "weather" => 50,
@@ -900,6 +903,7 @@ impl Bar {
             nirux_ipc::prop::FRUGAL.name,
             "_NIRUIDLE_HOLDERS",
             "_NIRUWM_XRUNS",
+            nirux_ipc::prop::STUDIO_SAVED.name,
             nirux_ipc::prop::WM_COMMAND.name,
             "_NIRUBAR_SELECTION",
             "_NIRUBAR_SELECTION_ALL",
@@ -1696,8 +1700,15 @@ impl Bar {
                 *holders = text;
             }
         }
-        // NIRUWM's xrun warning while studio mode is on (0.57), for `xruns`.
-        if self.cfg.bar.modules.iter().any(|m| m == "xruns") {
+        // NIRUWM's xrun warning while studio mode is on (0.57), for `xruns`
+        // and the count in `buffer`'s panel.
+        if self
+            .cfg
+            .bar
+            .modules
+            .iter()
+            .any(|m| m == "xruns" || m == "buffer")
+        {
             let text = self
                 .c
                 .get_property(
@@ -1714,6 +1725,27 @@ impl Bar {
                 .unwrap_or_default();
             if let Ok(mut xruns) = status::XRUNS.lock() {
                 *xruns = text;
+            }
+        }
+        // NIRUWM 0.59's studio record: the forced buffer and who chose it,
+        // for `buffer`.
+        if self.cfg.bar.modules.iter().any(|m| m == "buffer") {
+            let text = self
+                .c
+                .get_property(
+                    false,
+                    self.root,
+                    self.atom(nirux_ipc::prop::STUDIO_SAVED.name),
+                    AtomEnum::ANY,
+                    0,
+                    4096,
+                )
+                .ok()
+                .and_then(|r| r.reply().ok())
+                .map(|r| String::from_utf8_lossy(&r.value).to_string())
+                .unwrap_or_default();
+            if let Ok(mut saved) = status::STUDIO_SAVED.lock() {
+                *saved = text;
             }
         }
         // NIRUWM 0.20's studio mode, shown by the work-mode module.

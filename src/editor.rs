@@ -67,6 +67,10 @@ pub const CATALOG: &[(&str, &str)] = &[
         "Studio mode: repeated audio dropouts, with buffer advice; hidden otherwise",
     ),
     (
+        "buffer",
+        "Studio mode's buffer (REC 128, PLAY 256) and who chose it; hidden otherwise",
+    ),
+    (
         "awake",
         "What keeps the screen awake (a video, studio mode); hidden otherwise",
     ),
