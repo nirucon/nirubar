@@ -2,6 +2,16 @@
 
 Earlier releases are described in their release notes and commit messages.
 
+## Unreleased (NIRUX 0.15.96)
+
+### Added
+
+- **`vault`: the NIRUDAW library.** With NIRUVAULT 0.3 the panel has a
+  line for NIRUDAW's user library (presets, phrases, kits, keys, desk
+  settings): in sync with its item count, how many changes from other
+  computers wait until NIRUDAW is closed, or off on this computer. Older
+  agents without it show no line.
+
 ## 0.49.0 (2026-12-30)
 
 ### Added
