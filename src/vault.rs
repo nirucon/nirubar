@@ -49,6 +49,21 @@ pub struct Transfer {
     pub total: u64,
 }
 
+/// NIRUVAULT 0.3: the NIRUDAW library (presets, templates, phrases, kits,
+/// keys and desk settings kept the same on every computer).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Library {
+    pub on: bool,
+    pub items: u64,
+    /// Changes from other computers that wait until NIRUDAW is closed.
+    pub waiting: u64,
+    pub status: String,
+    pub detail: String,
+}
+
+/// The library's id among the projects (shown on its own line).
+pub const LIBRARY_ID: &str = "nirudaw-library";
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct State {
     pub summary: String,
@@ -61,6 +76,7 @@ pub struct State {
     pub transfer: Option<Transfer>,
     pub held: Vec<String>,
     pub projects: Vec<Project>,
+    pub library: Option<Library>,
 }
 
 /// The folder of the agent's files, for the bar's file watch.
@@ -129,7 +145,34 @@ pub fn parse(text: &str) -> Option<State> {
             })
             .unwrap_or_default(),
         projects,
+        library: v.get("library").filter(|l| l.is_object()).map(|l| Library {
+            on: l.get("on").and_then(|x| x.as_bool()).unwrap_or(false),
+            items: l.get("items").and_then(|x| x.as_u64()).unwrap_or(0),
+            waiting: l.get("waiting").and_then(|x| x.as_u64()).unwrap_or(0),
+            status: s(l, "status"),
+            detail: s(l, "detail"),
+        }),
     })
+}
+
+/// The NIRUDAW library's line in the panel.
+pub fn library_line(l: &Library) -> String {
+    if !l.on {
+        return "NIRUDAW library: off on this computer".into();
+    }
+    if l.waiting > 0 {
+        let s = if l.waiting == 1 { "" } else { "s" };
+        return format!(
+            "NIRUDAW library: {} change{s} wait until NIRUDAW is closed",
+            l.waiting
+        );
+    }
+    let what = match l.status.as_str() {
+        "in-sync" | "" | "new" => "in sync",
+        st => words(st),
+    };
+    let s = if l.items == 1 { "" } else { "s" };
+    format!("NIRUDAW library: {what} ({} item{s})", l.items)
 }
 
 /// The icon's state from the agent's picture.
@@ -286,7 +329,11 @@ pub const MAX_ROWS: usize = 8;
 
 /// The projects worth a line in the panel, most urgent first.
 pub fn notable(state: &State) -> Vec<&Project> {
-    let mut v: Vec<&Project> = state.projects.iter().filter(|p| rank(p) < 9).collect();
+    let mut v: Vec<&Project> = state
+        .projects
+        .iter()
+        .filter(|p| rank(p) < 9 && p.id != LIBRARY_ID)
+        .collect();
     v.sort_by(|a, b| rank(a).cmp(&rank(b)).then(a.id.cmp(&b.id)));
     v
 }
@@ -334,8 +381,9 @@ pub fn detail(view: View, state: Option<&State>, now: i64) -> Vec<String> {
     }
     let list = notable(st);
     if list.is_empty() {
-        let libs = st.projects.iter().filter(|p| p.kind == "library").count();
-        let projects = st.projects.len() - libs;
+        let shown = || st.projects.iter().filter(|p| p.id != LIBRARY_ID);
+        let libs = shown().filter(|p| p.kind == "library").count();
+        let projects = shown().count() - libs;
         let mut parts = Vec::new();
         if projects > 0 {
             let s = if projects == 1 { "" } else { "s" };
@@ -362,6 +410,9 @@ pub fn detail(view: View, state: Option<&State>, now: i64) -> Vec<String> {
     }
     if list.len() > MAX_ROWS {
         lines.push(format!("{} more in NIRUVAULT", list.len() - MAX_ROWS));
+    }
+    if let Some(l) = &st.library {
+        lines.push(library_line(l));
     }
     lines
 }
@@ -493,6 +544,33 @@ mod tests {
             detail(View::Ok, Some(&st), 1000)[1],
             "4 projects and 1 library in sync"
         );
+    }
+
+    #[test]
+    fn the_nirudaw_library_has_its_own_line() {
+        let file = r#"{"summary":"ok","server":"nifelheim","enabled":true,"online":true,"last_sync":1000,
+          "projects":[{"id":"reaper/A","name":"A","kind":"project","status":"in-sync"},
+            {"id":"nirudaw-library","name":"NIRUDAW library","kind":"library","status":"newer"}],
+          "library":{"on":true,"items":42,"waiting":2,"status":"newer","detail":"x"}}"#;
+        let mut st = parse(file).unwrap();
+        let lines = detail(View::Ok, Some(&st), 1000);
+        assert_eq!(lines[1], "1 project in sync", "{lines:?}");
+        assert_eq!(
+            lines.last().unwrap(),
+            "NIRUDAW library: 2 changes wait until NIRUDAW is closed"
+        );
+        let l = st.library.as_mut().unwrap();
+        l.waiting = 0;
+        l.status = "in-sync".into();
+        assert_eq!(library_line(l), "NIRUDAW library: in sync (42 items)");
+        l.on = false;
+        assert_eq!(library_line(l), "NIRUDAW library: off on this computer");
+        // An older agent without the field: no line.
+        let old = parse(FILE).unwrap();
+        assert!(old.library.is_none());
+        assert!(!detail(View::Attention, Some(&old), 1000)
+            .iter()
+            .any(|l| l.contains("NIRUDAW library")));
     }
 
     #[test]

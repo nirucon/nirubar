@@ -20,6 +20,11 @@ Earlier releases are described in their release notes and commit messages.
   middle click switches the size. It reads NIRUWM's root properties
   `_NIRUWM_STUDIO`, `_NIRUWM_STUDIO_SAVED` and `_NIRUWM_XRUNS` when they
   change, so it costs nothing between changes: no polling, no process.
+- **`vault`: the NIRUDAW library.** With NIRUVAULT 0.3 the panel has a
+  line for NIRUDAW's user library (presets, phrases, kits, keys, desk
+  settings): in sync with its item count, how many changes from other
+  computers wait until NIRUDAW is closed, or off on this computer. Older
+  agents without it show no line.
 
 ### Tests
 
